@@ -3,6 +3,19 @@ using System.Runtime.InteropServices;
 
 namespace HighTemplar;
 
+sealed class SpeechActivity
+{
+    int voiced;
+    public bool Heard { get; private set; }
+    public int QuietMs { get; private set; }
+    public int LevelPercent { get; private set; }
+    public void Observe(double rms)
+    {
+        LevelPercent = Math.Min(100, (int)(rms / 45));
+        if (rms > 230) { voiced++; QuietMs = 0; Heard |= voiced >= 2; }
+        else { voiced = 0; QuietMs += 100; }
+    }
+}
 sealed class Microphone : IDisposable
 {
     public const int Seconds = 60;
@@ -11,12 +24,59 @@ sealed class Microphone : IDisposable
     static readonly uint HeaderSize = (uint)Marshal.SizeOf<Header>();
     bool disposed;
 
-    public Microphone()
+    const int Frames = Seconds * 10;
+    int prepared, consumed;
+    int FrameBytes => sampleRate / 10 * 2;
+    nint Frame(int index) => header + index * (int)HeaderSize;
+    public SpeechActivity Activity { get; } = new();
+    public bool Heard => Activity.Heard;
+    public int QuietMs => Activity.QuietMs;
+    public int LevelPercent => Activity.LevelPercent;
+    public void Poll()
     {
+        while (consumed < prepared)
+        {
+            var chunk = Marshal.PtrToStructure<Header>(Frame(consumed));
+            if ((chunk.Flags & 1) == 0) break;
+            consumed++;
+            double energy = 0;
+            for (int i = 0; i < chunk.Recorded; i += 2)
+            {
+                double sample = Marshal.ReadInt16(chunk.Data, i);
+                energy += sample * sample;
+            }
+            double rms = Math.Sqrt(energy / Math.Max(1, chunk.Recorded / 2));
+            Activity.Observe(rms);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Caps { public ushort Maker, Product; public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        public uint Formats; public ushort Channels, Reserved; }
+    [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern uint waveInGetDevCapsW(nuint id, out Caps caps, uint size);
+    public static Dictionary<uint,string> Devices()
+    {
+        var devices = new Dictionary<uint,string>();
+        for (uint i = 0; i < waveInGetNumDevs(); i++)
+            if (waveInGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<Caps>()) == 0) devices[i] = caps.Name;
+        return devices;
+    }
+
+    public Microphone(string name = "")
+    {
+        uint id = uint.MaxValue;
+        if (name.Length > 0)
+        {
+            var devices = Devices();
+            if (!devices.ContainsValue(name)) throw new InvalidOperationException("Selected microphone is disconnected.");
+            id = devices.First(x => x.Value == name).Key;
+        }
         foreach (int rate in new[] { 16000, 48000, 44100 })
         {
             var format = new Format { Tag = 1, Channels = 1, SampleRate = rate, ByteRate = rate * 2, Block = 2, Bits = 16 };
-            if (waveInOpen(out device, uint.MaxValue, ref format, 0, 0, 0) == 0)
+            if (waveInOpen(out device, id, ref format, 0, 0, 0) == 0)
             {
                 sampleRate = rate;
                 break;
@@ -25,12 +85,17 @@ sealed class Microphone : IDisposable
         if (sampleRate == 0) throw new InvalidOperationException("Microphone unavailable. Check the default input and Windows microphone permissions.");
         int capacity = Seconds * sampleRate * 2;
         buffer = Marshal.AllocHGlobal(capacity);
-        header = Marshal.AllocHGlobal((int)HeaderSize);
-        Marshal.StructureToPtr(new Header { Data = buffer, Length = capacity }, header, false);
+        header = Marshal.AllocHGlobal(Frames * (int)HeaderSize);
+
         try
         {
-            Check(waveInPrepareHeader(device, header, HeaderSize));
-            Check(waveInAddBuffer(device, header, HeaderSize));
+            for (int i = 0; i < Frames; i++)
+            {
+                Marshal.StructureToPtr(new Header { Data = buffer + i * FrameBytes, Length = FrameBytes }, Frame(i), false);
+                Check(waveInPrepareHeader(device, Frame(i), HeaderSize));
+                prepared++;
+                Check(waveInAddBuffer(device, Frame(i), HeaderSize));
+            }
             Check(waveInStart(device));
         }
         catch { Dispose(); throw; }
@@ -39,7 +104,7 @@ sealed class Microphone : IDisposable
     public byte[] Stop()
     {
         Check(waveInReset(device));
-        int count = Marshal.PtrToStructure<Header>(header).Recorded & ~1;
+        int count = Enumerable.Range(0, prepared).Sum(i => Marshal.PtrToStructure<Header>(Frame(i)).Recorded & ~1);
         if (count < sampleRate / 2) throw new InvalidOperationException("Recording too short. Speak after starting dictation.");
         return Wave(count, sampleRate, buffer);
     }
@@ -70,10 +135,11 @@ sealed class Microphone : IDisposable
         if (disposed) return;
         disposed = true;
         waveInReset(device);
-        uint unprepared = waveInUnprepareHeader(device, header, HeaderSize);
+        bool held = false;
+        for (int i = 0; i < prepared; i++) held |= waveInUnprepareHeader(device, Frame(i), HeaderSize) != 0;
         uint closed = waveInClose(device);
         // A driver that still owns the buffer must retain valid pointers until process exit.
-        if (unprepared == 33 || closed != 0) return;
+        if (held || closed != 0) return;
         Marshal.FreeHGlobal(header);
         Marshal.FreeHGlobal(buffer);
     }

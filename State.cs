@@ -19,6 +19,15 @@ sealed record Preference(Guid Id, Kind Kind, string Input, string Value, string 
 
 sealed class State
 {
+    public bool SilenceStop { get; set; } = true;
+    public int PauseMs { get; set; } = 2000;
+    public int GuardMs { get; set; } = 1000;
+    public bool Pinned { get; set; }
+    public bool Compact { get; set; }
+    public bool Sounds { get; set; }
+    public string InputDevice { get; set; } = "";
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
     public Mode Last { get; set; } = Mode.Clean;
     public bool Auto { get; set; } = true;
     public Level Learning { get; set; } = Level.High;
@@ -96,24 +105,52 @@ sealed class State
 
 sealed class StateStore(string path)
 {
-    public static StateStore ForUser() => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "High Templar", "state.dat"));
+    internal string PathToState => path;
+
+    public static StateStore ForUser()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.Create);
+        if (!Path.IsPathFullyQualified(local))
+            throw new InvalidOperationException("Windows did not resolve an absolute Local AppData directory.");
+        return new(Path.Combine(local, "High Templar", "state.dat"));
+    }
 
     public State Load()
     {
-        if (!File.Exists(path)) return new();
-        byte[] json = Protect(File.ReadAllBytes(path), false);
-        try { return JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException(); }
+        byte[] encrypted;
+        try { encrypted = File.ReadAllBytes(path); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            var initial = new State();
+            Save(initial);
+            return initial;
+        }
+        catch (Exception error) { throw new StateAccessException("Read encrypted settings", path, error); }
+
+        byte[] json = Step("Decrypt settings for the current Windows user", path, () => Protect(encrypted, false));
+        try
+        {
+            return Step("Read settings format", path, () => JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException());
+        }
         finally { Array.Clear(json); }
     }
 
     public void Save(State state)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        byte[] bytes = Protect(JsonSerializer.SerializeToUtf8Bytes(state), true);
+        string directory = Path.GetDirectoryName(path)!;
+        Step("Create the local settings directory", directory, () => Directory.CreateDirectory(directory));
+        byte[] bytes = Step("Encrypt settings for the current Windows user", path,
+            () => Protect(JsonSerializer.SerializeToUtf8Bytes(state), true));
         string temp = path + ".tmp";
-        File.WriteAllBytes(temp, bytes);
-        File.Move(temp, path, true);
+        Step("Write encrypted settings", temp, () => { File.WriteAllBytes(temp, bytes); return true; });
+        Step("Replace the settings file", path, () => { File.Move(temp, path, true); return true; });
+    }
+
+    static T Step<T>(string operation, string target, Func<T> run)
+    {
+        try { return run(); }
+        catch (Exception error) { throw new StateAccessException(operation, target, error); }
     }
 
     static byte[] Protect(byte[] data, bool encrypt)
@@ -144,4 +181,17 @@ sealed class StateStore(string path)
     [DllImport("crypt32.dll", SetLastError = true)]
     static extern bool CryptUnprotectData(ref Blob input, nint description, nint entropy, nint reserved, nint prompt, uint flags, out Blob output);
     [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
+}
+
+sealed class StateAccessException(string operation, string path, Exception cause)
+    : Exception($"{operation}.\nPath: {path}\n{StartupFailure.Code(cause)}", cause)
+{
+}
+
+static class StartupFailure
+{
+    public static string Code(Exception cause) =>
+        cause is System.ComponentModel.Win32Exception native
+            ? $"{cause.GetType().Name} (Windows error {native.NativeErrorCode})"
+            : $"{cause.GetType().Name} (0x{cause.HResult:X8})";
 }

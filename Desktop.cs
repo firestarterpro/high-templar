@@ -18,16 +18,31 @@ sealed record Target(nint Window, int Process, int[]? Element, string App)
         try
         {
             var focused = AutomationElement.FocusedElement;
-            if (focused != null && focused.Current.HasKeyboardFocus && focused.Current.ProcessId == process &&
+            if (focused != null && focused.Current.HasKeyboardFocus && !focused.Current.IsPassword &&
+                (focused.Current.ProcessId == process || BelongsToWindow(focused, window)) &&
                 (focused.Current.ControlType == ControlType.Edit ||
-                focused.TryGetCurrentPattern(ValuePattern.Pattern, out _) ||
+                focused.TryGetCurrentPattern(ValuePattern.Pattern, out var value) && !((ValuePattern)value).Current.IsReadOnly ||
                 focused.TryGetCurrentPattern(TextPattern.Pattern, out _) &&
-                focused.Current.ControlType != ControlType.Document))
+                (focused.Current.ControlType != ControlType.Document ||
+                 focused.TryGetCurrentPattern(TextPattern.Pattern, out var pattern) && IsEditable((TextPattern)pattern))))
                 id = focused.GetRuntimeId();
         }
         catch (Exception e) when (e is ElementNotAvailableException or InvalidOperationException or COMException) { }
         return Desktop.GetForegroundWindow() == window ? new(window, process, id, name) : null;
     }
+
+    static bool BelongsToWindow(AutomationElement element, nint window)
+    {
+        var walker = TreeWalker.RawViewWalker;
+        for (int depth = 0; element != null && depth < 32; depth++)
+        {
+            if ((nint)element.Current.NativeWindowHandle == window) return true;
+            element = walker.GetParent(element);
+        }
+        return false;
+    }
+
+    static bool IsEditable(TextPattern pattern) => pattern.GetSelection().FirstOrDefault()?.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is false;
 
     public bool Matches()
     {
@@ -39,21 +54,37 @@ sealed record Target(nint Window, int Process, int[]? Element, string App)
 
 static class Desktop
 {
+    public static long LastInsertion { get; private set; }
+    public static string Reason { get; private set; } = "";
+    static bool Skip(string reason) { Reason = reason; return false; }
+
     public static async Task<bool> Paste(Target? target, string text, uint originalSequence, nint owner)
     {
-        if (target?.Element == null || ClipboardSequence() != originalSequence) return false;
+        LastInsertion = 0;
+        Reason = "Clipboard or focus changed before insertion";
+        if (target?.Element == null) return Skip("Could not identify the original text field");
         for (int i = 0; i < 30 && ModifiersHeld(); i++) await Task.Delay(25);
-        if (ModifiersHeld() || !target.Matches() || !OpenClipboard(owner)) return false;
+        if (ModifiersHeld()) return Skip("A modifier key is still held");
+        if (!target.Matches()) return Skip("Focus moved to another field");
+        if (!OpenClipboard(owner)) return Skip("Clipboard is busy");
         uint pasted;
-        string? previous;
+        Dictionary<uint, byte[]>? previous;
         try
         {
-            if (ClipboardSequence() != originalSequence || !ReadPlainClipboard(out previous)) return false;
-            if (!WriteClipboard(text)) return false;
-            pasted = ClipboardSequence();
+            if (ClipboardSequence() != originalSequence || !ReadClipboard(out previous))
+            {
+                previous = null;
+                pasted = 0;
+            }
+            else
+            {
+                if (!WriteClipboard(text)) return Skip("Windows could not prepare the clipboard");
+                pasted = ClipboardSequence();
+            }
         }
         finally { CloseClipboard(); }
 
+        if (previous == null) return TypeUnicode(target, text);
         bool sent = false;
         try
         {
@@ -67,6 +98,7 @@ static class Desktop
                     SendInput((uint)release.Length, release, Marshal.SizeOf<Input>());
                 }
                 sent = count == keys.Length;
+                if (sent) LastInsertion = Environment.TickCount64;
                 if (count >= 2) await Task.Delay(700);
             }
             return sent;
@@ -77,7 +109,7 @@ static class Desktop
             {
                 if (OpenClipboard(owner))
                 {
-                    try { if (ClipboardSequence() == pasted) WriteClipboard(previous); }
+                    try { if (ClipboardSequence() == pasted) RestoreClipboard(previous); }
                     finally { CloseClipboard(); }
                     break;
                 }
@@ -86,19 +118,77 @@ static class Desktop
         }
     }
 
-    static bool ReadPlainClipboard(out string? previous)
+    static bool TypeUnicode(Target target, string text)
     {
-        previous = null;
-        for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
-            if (f is not (1 or 7 or 13 or 16)) return false;
-        if (CountClipboardFormats() == 0) return true;
-        var memory = GetClipboardData(13);
-        if (memory == 0) return false;
-        var data = GlobalLock(memory);
-        if (data == 0) return false;
-        try { previous = Marshal.PtrToStringUni(data); return previous != null; }
-        finally { GlobalUnlock(memory); }
+        // VK_PACKET inserts text without touching rich clipboard formats or synthesizing Enter.
+        if (text.Any(char.IsControl)) return Skip("Multiline or control text requires a restorable clipboard");
+        if (text.Length > 8192 || !target.Matches() || ModifiersHeld()) return Skip("Could not verify direct text insertion");
+        var keys = new Input[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            keys[2*i] = Key(0);
+            keys[2*i].Data.Keyboard.Scan = text[i];
+            keys[2*i].Data.Keyboard.Flags = 4;
+            keys[2*i+1] = keys[2*i];
+            keys[2*i+1].Data.Keyboard.Flags = 6;
+        }
+        if (SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>()) != keys.Length) return Skip("Windows did not accept the full insertion");
+        LastInsertion = Environment.TickCount64;
+        return true;
     }
+
+    static bool ReadClipboard(out Dictionary<uint,byte[]> previous)
+    {
+        previous = new();
+        int budget = 4 * 1024 * 1024;
+        for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
+        {
+            if (f is not (1 or 7 or 13 or 16))
+            {
+                var name = new System.Text.StringBuilder(100);
+                GetClipboardFormatName(f, name, name.Capacity);
+                if (name.ToString() is not ("HTML Format" or "Rich Text Format" or "text/html" or "text/plain")) return false;
+            }
+            var handle = GetClipboardData(f);
+            nuint length = GlobalSize(handle);
+            if (length == 0 || length > (nuint)budget) return false;
+            var pointer = GlobalLock(handle);
+            if (pointer == 0) return false;
+            try
+            {
+                byte[] bytes = new byte[(int)length];
+                Marshal.Copy(pointer, bytes, 0, bytes.Length);
+                previous.Add(f, bytes);
+                budget -= bytes.Length;
+            }
+            finally { GlobalUnlock(handle); }
+        }
+        return previous.Count == CountClipboardFormats();
+    }
+
+    static void RestoreClipboard(Dictionary<uint,byte[]> previous)
+    {
+        var blocks = new Dictionary<uint,nint>();
+        try
+        {
+            foreach (var (format, bytes) in previous)
+            {
+                nint handle = GlobalAlloc(2, (nuint)bytes.Length);
+                if (handle == 0) return;
+                blocks.Add(format, handle);
+                nint pointer = GlobalLock(handle);
+                if (pointer == 0) return;
+                try { Marshal.Copy(bytes, 0, pointer, bytes.Length); }
+                finally { GlobalUnlock(handle); }
+            }
+            if (!EmptyClipboard()) return;
+            foreach (uint format in previous.Keys)
+                if (SetClipboardData(format, blocks[format]) != 0) blocks[format] = 0;
+        }
+        finally { foreach (nint handle in blocks.Values) if (handle != 0) GlobalFree(handle); }
+    }
+    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint handle);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClipboardFormatName(uint format, System.Text.StringBuilder name, int capacity);
 
     static bool WriteClipboard(string? text)
     {

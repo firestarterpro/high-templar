@@ -14,16 +14,33 @@ static class Program
         if (args.Contains("--self-test")) return Verification.Run();
         using var singleton = new Mutex(true, @"Local\HighTemplar-Toolbar", out bool first);
         if (!first) return 0;
-        ApplicationConfiguration.Initialize();
-        try { Application.Run(new Toolbar()); }
-        catch (Exception) { MessageBox.Show("High Templar could not open its local settings. Check access to its Local AppData folder.", "High Templar"); return 1; }
+        string operation = "Initialize Windows Forms";
+        try
+        {
+            ApplicationConfiguration.Initialize();
+            operation = "Resolve Windows Local AppData";
+            var store = StateStore.ForUser();
+            operation = "Load or initialize local settings";
+            var state = store.Load();
+            operation = "Create the High Templar toolbar and tray";
+            using var toolbar = new Toolbar(store, state);
+            operation = "Run the High Templar toolbar";
+            Application.Run(toolbar);
+        }
+        catch (Exception error)
+        {
+            var diagnostic = error is StateAccessException storage ? storage.Message
+                : $"{operation}. {StartupFailure.Code(error)}";
+            MessageBox.Show($"High Templar could not start.\n\n{diagnostic}", "High Templar");
+            return 1;
+        }
         return 0;
     }
 }
 
 sealed class Toolbar : Form
 {
-    readonly StateStore store = StateStore.ForUser();
+    readonly StateStore store;
     readonly State state;
     readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false });
     readonly Groq groq;
@@ -43,11 +60,20 @@ sealed class Toolbar : Form
     DateTimeOffset captured;
     uint clipboard;
     bool busy, exiting, hotkey, syncingMode;
-    bool settingsOpen;
+    readonly Timer releaseKeys = new() { Interval = 100 };
+    readonly Timer meterClock = new() { Interval = 100 };
+    readonly ProgressBar meter = new() { Width = 105, AccessibleName = "Microphone level" };
+    readonly TextBox lastText = new() { ReadOnly = true, Multiline = true, Width = 550, Height = 54, ScrollBars = ScrollBars.Vertical, AccessibleName = "Latest transcript" };
+    readonly Panel page = new() { Width = 700, Height = 370, Visible = false };
+    Form? section;
+    StopKeys? stopKeys;
+    bool manualSession;
+    bool settingsOpen => section?.Text == "High Templar Settings";
 
-    public Toolbar()
+    public Toolbar(StateStore store, State state)
     {
-        state = store.Load();
+        this.store = store;
+        this.state = state;
         groq = new(http);
         Text = "High Templar";
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -56,7 +82,7 @@ sealed class Toolbar : Form
         StartPosition = FormStartPosition.Manual;
         Location = new Point(Screen.PrimaryScreen!.WorkingArea.Right - 520, Screen.PrimaryScreen.WorkingArea.Top + 25);
 
-        modes.DataSource = Enum.GetValues<Mode>().Select(ModeName).ToArray();
+        modes.Items.AddRange(Enum.GetValues<Mode>().Select(ModeName).ToArray());
         modes.SelectedIndex = (int)state.Last;
         auto.Checked = state.Auto;
         learn.Value = (int)state.Learning;
@@ -78,8 +104,24 @@ sealed class Toolbar : Form
         var syntax = Button("Syntax", () => OpenSyntax());
         var settings = Button("Settings", OpenSettings);
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Padding = new Padding(9), WrapContents = false, Dock = DockStyle.Fill };
-        panel.Controls.Add(Row(modes, auto, learn, level));
-        panel.Controls.Add(Row(copy, history, syntax, settings));
+        var pin = new CheckBox { Text = "Stay on top", AutoSize = true, Checked = state.Pinned };
+        TopMost = state.Pinned;
+        pin.CheckedChanged += (_, _) => { state.Pinned = TopMost = pin.Checked; Save(); };
+        var compact = new CheckBox { Text = "Compact", AutoSize = true, Checked = state.Compact };
+        var modesRow = Row(modes, auto, learn, level);
+        var actions = Row(copy, history, syntax, settings);
+        void LayoutView()
+        {
+            if (compact.Checked) section?.Close();
+            modesRow.Visible = actions.Visible = lastText.Visible = !compact.Checked;
+        }
+        compact.CheckedChanged += (_, _) => { state.Compact = compact.Checked; LayoutView(); Save(); };
+        panel.Controls.Add(Row(Button("Record / Stop", () => _ = Toggle()), Button("Cancel", () => CancelRecording("Canceled")), meter, pin, compact));
+        panel.Controls.Add(modesRow);
+        panel.Controls.Add(actions);
+        panel.Controls.Add(lastText);
+        panel.Controls.Add(page);
+        LayoutView();
         panel.Controls.Add(status);
         Controls.Add(panel);
 
@@ -93,6 +135,23 @@ sealed class Toolbar : Form
         expiry.Tick += (_, _) => Expire();
         Expire();
         expiry.Start();
+        if (state.WindowX is int x && state.WindowY is int y && Screen.AllScreens.Any(s => s.WorkingArea.Contains(x,y))) Location = new Point(x,y);
+        ResizeEnd += (_, _) => { state.WindowX = Left; state.WindowY = Top; Save(); };
+        releaseKeys.Tick += (_, _) =>
+        {
+            if (stopKeys?.CanRetire != true) return;
+            stopKeys.Dispose();
+            stopKeys = null;
+            releaseKeys.Stop();
+        };
+        meterClock.Tick += async (_, _) =>
+        {
+            if (microphone is not { } mic) return;
+            mic.Poll();
+            meter.Value = mic.LevelPercent;
+            if (!manualSession && !mic.Heard && mic.QuietMs >= 10000) CancelRecording("No speech detected");
+            else if (!manualSession && mic.Heard && mic.QuietMs >= state.PauseMs) await Finish();
+        };
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -110,6 +169,7 @@ sealed class Toolbar : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == 0x21 && state?.Compact == true) { message.Result = 3; return; }
         if (message.Msg == 0x0312 && message.WParam == 1)
         {
             _ = Toggle();
@@ -122,6 +182,9 @@ sealed class Toolbar : Form
     {
         if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
         exiting = true;
+        releaseKeys.Dispose();
+        meterClock.Dispose();
+        stopKeys?.Dispose();
         limit.Dispose();
         expiry.Dispose();
         microphone?.Dispose();
@@ -132,7 +195,7 @@ sealed class Toolbar : Form
 
     async Task Toggle()
     {
-        if (settingsOpen || busy || exiting) return;
+        if (busy || exiting) return;
         if (microphone != null) { await Finish(); return; }
         if (state.Key.Length == 0) { Status("Add a Groq API key in Settings."); Reveal(); OpenSettings(); return; }
         try
@@ -140,12 +203,42 @@ sealed class Toolbar : Form
             target = Target.Capture();
             clipboard = Desktop.ClipboardSequence();
             captured = DateTimeOffset.UtcNow;
-            microphone = new();
+            manualSession = !state.SilenceStop;
+            if (manualSession)
+            {
+                if (target == null) { Status("Focus the chat and press the shortcut to start manual dictation."); return; }
+                stopKeys ??= new StopKeys(() =>
+                {
+                    try { BeginInvoke(() => _ = Finish()); }
+                    catch (InvalidOperationException) when (Disposing || IsDisposed || !IsHandleCreated) { }
+                });
+            }
+            microphone = new(state.InputDevice);
+            if (manualSession) { stopKeys!.Arm(target!.Window); releaseKeys.Start(); }
+            meterClock.Start();
+            if (state.Sounds) System.Media.SystemSounds.Asterisk.Play();
             modes.Enabled = auto.Enabled = false;
             limit.Start();
-            Status($"Recording · {state.Shortcut} to stop");
+            Status(manualSession ? "Listening · Space or Enter to finish" : $"Listening · finish after {state.PauseMs / 1000.0:g} s of silence");
         }
-        catch (Exception e) { Status(Error(e)); }
+        catch (Exception e)
+        {
+            if (stopKeys?.CanRetire == true) { stopKeys.Dispose(); stopKeys = null; }
+            Status(Error(e));
+        }
+    }
+
+    void CancelRecording(string message)
+    {
+        if (microphone == null) return;
+        microphone.Dispose();
+        microphone = null;
+        limit.Stop();
+        meterClock.Stop();
+        meter.Value = 0;
+        if (manualSession) stopKeys?.Complete(state.GuardMs);
+        modes.Enabled = auto.Enabled = true;
+        Status(message);
     }
 
     async Task Finish()
@@ -153,7 +246,12 @@ sealed class Toolbar : Form
         if (microphone is not { } recording) return;
         microphone = null;
         limit.Stop();
+        meterClock.Stop();
+        meter.Value = 0;
+        if (manualSession) stopKeys?.Processing();
+        if (state.Sounds) System.Media.SystemSounds.Asterisk.Play();
         busy = true;
+        long inserted = 0;
         byte[]? audio = null;
         try
         {
@@ -191,13 +289,17 @@ sealed class Toolbar : Form
             modes.SelectedIndex = (int)mode;
             syncingMode = false;
             Save();
+            lastText.Text = result;
             bool pasted = await Desktop.Paste(target, result, clipboard, Handle);
-            Status((fallback ?? ModeName(mode)) + (pasted ? " · Pasted" : " · Ready to copy"));
+            if (pasted) inserted = Desktop.LastInsertion;
+            Status((fallback ?? ModeName(mode)) + (pasted ? " · Pasted" : " · " + Desktop.Reason + " · Copy available"));
             if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar", status.Text, ToolTipIcon.Info);
         }
         catch (Exception e) { if (!exiting) Status(Error(e)); }
         finally
         {
+            int guard = inserted == 0 ? state.GuardMs : (int)Math.Max(0, inserted + state.GuardMs - Environment.TickCount64);
+            if (manualSession) stopKeys?.Complete(guard);
             if (audio != null) Array.Clear(audio);
             busy = false;
             if (!exiting) modes.Enabled = auto.Enabled = true;
@@ -223,19 +325,21 @@ sealed class Toolbar : Form
     void OpenHistory()
     {
         Expire();
-        using var dialog = new Form { Text = "High Templar History", ClientSize = new Size(685, 445), StartPosition = FormStartPosition.CenterParent };
+        var dialog = new Form { Text = "High Templar History", ClientSize = new Size(685, 445), StartPosition = FormStartPosition.CenterParent };
         var entries = new ComboBox { Width = 510, DropDownStyle = ComboBoxStyle.DropDownList };
         var versions = new ComboBox { Width = 205, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Saved versions" };
         var conversion = new ComboBox { Width = 140, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Convert to mode" };
-        conversion.DataSource = Enum.GetValues<Mode>().Select(ModeName).ToArray();
+        conversion.Items.AddRange(Enum.GetValues<Mode>().Select(ModeName).ToArray());
         conversion.SelectedIndex = (int)state.Last;
         var preview = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, AccessibleName = "Editable preview" };
         var note = new Label { AutoSize = true };
         Entry? selected = null;
         var shown = new List<Entry>();
+        var search = new TextBox { PlaceholderText = "Search history", AccessibleName = "Search history", Width = 140 };
+        search.TextChanged += (_, _) => LoadEntries();
         void LoadEntries()
         {
-            shown = state.History.AsEnumerable().Reverse().ToList();
+            shown = state.History.AsEnumerable().Reverse().Where(e => e.Raw.Contains(search.Text, StringComparison.OrdinalIgnoreCase) || e.App.Contains(search.Text, StringComparison.OrdinalIgnoreCase)).ToList();
             entries.Items.Clear();
             foreach (var item in shown) entries.Items.Add($"{item.Captured.LocalDateTime:g} · {item.App} · {item.Raw.ReplaceLineEndings(" ")[..Math.Min(65, item.Raw.ReplaceLineEndings(" ").Length)]}");
             if (shown.Count > 0) entries.SelectedIndex = 0;
@@ -301,7 +405,7 @@ sealed class Toolbar : Form
             Save();
             LoadEntries();
         });
-        var top = Row(entries, versions, conversion, convert, saveEdit, Button("Copy", () =>
+        var top = Row(search, entries, versions, conversion, convert, saveEdit, Button("Copy", () =>
         {
             if (selected != null && state.History.Contains(selected)) Copy(preview.Text);
         }), paste, clear, note);
@@ -316,8 +420,8 @@ sealed class Toolbar : Form
             if (shown.Any(entry => !state.History.Contains(entry))) LoadEntries();
         };
         expiry.Tick += reload;
-        try { ShowDialog(dialog); }
-        finally { expiry.Tick -= reload; }
+        dialog.Disposed += (_, _) => expiry.Tick -= reload;
+        ShowDialog(dialog);
     }
 
     async Task PasteAfterFocus(string text)
@@ -340,7 +444,7 @@ sealed class Toolbar : Form
 
     void OpenSyntax()
     {
-        using var dialog = new Form { Text = "Personal syntax", ClientSize = new Size(610, 365), StartPosition = FormStartPosition.CenterParent };
+        var dialog = new Form { Text = "Personal syntax", ClientSize = new Size(610, 365), StartPosition = FormStartPosition.CenterParent };
         var list = new ListBox { Dock = DockStyle.Fill, AccessibleName = "Saved preferences" };
         var kind = new ComboBox { Width = 110, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = Enum.GetValues<Kind>(), AccessibleName = "Preference type" };
         var edit = new TextBox { Width = 140, PlaceholderText = "Original phrase", AccessibleName = "Original phrase", Enabled = false };
@@ -411,9 +515,11 @@ sealed class Toolbar : Form
     void OpenSettings()
     {
         if (settingsOpen) return;
-        using var dialog = new Form { Text = "High Templar Settings", ClientSize = new Size(495, 205), StartPosition = FormStartPosition.CenterParent };
+        var dialog = new Form { Text = "High Templar Settings", ClientSize = new Size(495, 205), StartPosition = FormStartPosition.CenterParent };
         var key = new TextBox { UseSystemPasswordChar = true, Width = 300, PlaceholderText = state.Key.Length > 0 ? "Key saved · enter a replacement" : "Paste your Groq API key", AccessibleName = "Groq API key" };
-        var shortcut = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DataSource = Enumerable.Range((int)Keys.F1, 12).Select(v => (Keys)v).Where(k => k != Keys.F12).ToArray(), SelectedItem = state.Shortcut };
+        var shortcut = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        shortcut.Items.AddRange(Enumerable.Range((int)Keys.F1, 11).Select(v => (object)(Keys)v).ToArray());
+        shortcut.SelectedItem = state.Shortcut;
         var note = new Label { AutoSize = true, MaximumSize = new Size(450, 0), Text = "Groq receives recordings and text needed for the selected mode." };
         var remove = new CheckBox { Text = "Remove saved key", AutoSize = true };
         var save = Button("Save", () =>
@@ -438,6 +544,26 @@ sealed class Toolbar : Form
         var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Padding = new Padding(12) };
         stack.Controls.Add(Row(new Label { Text = "Groq API key", AutoSize = true }, key));
         stack.Controls.Add(Row(new Label { Text = "Global shortcut", AutoSize = true }, shortcut, remove, save));
+        var silence = new CheckBox { Text = "Stop on silence", AutoSize = true, Checked = state.SilenceStop };
+        var sounds = new CheckBox { Text = "Recording sounds", AutoSize = true, Checked = state.Sounds };
+        silence.CheckedChanged += (_, _) => { state.SilenceStop = silence.Checked; Save(); };
+        sounds.CheckedChanged += (_, _) => { state.Sounds = sounds.Checked; Save(); };
+        stack.Controls.Add(Row(silence, sounds));
+        void Slider(string title, int value, int min, int max, Action<int> change)
+        {
+            var label = new Label { AutoSize = true, Text = $"{title} · {value/1000.0:g} s" };
+            var slider = new TrackBar { Minimum = min, Maximum = max, Value = Math.Clamp(value/250,min,max), Width = 160, AccessibleName = title };
+            slider.ValueChanged += (_, _) => { int ms = slider.Value*250; label.Text = $"{title} · {ms/1000.0:g} s"; change(ms); Save(); };
+            stack.Controls.Add(Row(slider,label));
+        }
+        Slider("Pause before insertion", state.PauseMs, 2, 20, ms => state.PauseMs = ms);
+        Slider("Enter protection after insertion", state.GuardMs, 0, 12, ms => state.GuardMs = ms);
+        var devices = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, AccessibleName = "Microphone" };
+        devices.Items.Add("Windows default microphone");
+        devices.Items.AddRange(Microphone.Devices().Values.Distinct().ToArray());
+        devices.SelectedIndex = Math.Max(0, devices.Items.IndexOf(state.InputDevice));
+        devices.SelectionChangeCommitted += (_, _) => { state.InputDevice = devices.SelectedIndex == 0 ? "" : devices.Text; Save(); };
+        stack.Controls.Add(devices);
         stack.Controls.Add(note);
         dialog.Controls.Add(stack);
         ShowDialog(dialog);
@@ -445,12 +571,21 @@ sealed class Toolbar : Form
 
     void ShowDialog(Form dialog)
     {
-        settingsOpen = true;
-        try { dialog.ShowDialog(this); }
-        finally { settingsOpen = false; }
+        section?.Close();
+        section = dialog;
+        dialog.TopLevel = false;
+        dialog.FormBorderStyle = FormBorderStyle.None;
+        dialog.Dock = DockStyle.Fill;
+        var home = Button("Back to dictation", dialog.Close);
+        home.Dock = DockStyle.Bottom;
+        dialog.Controls.Add(home);
+        dialog.Disposed += (_, _) => { if (section == dialog) { page.Visible = false; section = null; } };
+        page.Controls.Add(dialog);
+        page.Visible = true;
+        dialog.Show();
     }
 
-    void DropLatest() { latest = null; result = null; copy.Enabled = false; }
+    void DropLatest() { latest = null; result = null; lastText.Clear(); copy.Enabled = false; }
     void Expire()
     {
         if (state.Purge(DateTimeOffset.UtcNow))

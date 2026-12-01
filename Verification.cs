@@ -13,9 +13,11 @@ static class Verification
     {
         var checks = new (string Name, Action Run)[]
         {
+            ("Fresh first launch creates protected settings and shows the toolbar", CheckFreshLaunch),
             ("Auto mode, learning levels, scope, and retention", CheckState),
             ("DPAPI encryption and persisted settings", CheckStorage),
             ("WAV framing", CheckWave),
+            ("Speech pause and manual stop-key policy", CheckDictation),
             ("Groq request shape, mode prompts, original text, and error mapping", () => CheckProvider().GetAwaiter().GetResult())
         };
         bool success = true;
@@ -25,6 +27,43 @@ static class Verification
             catch (Exception error) { success = false; Console.WriteLine($"FAIL {check.Name}: {error.Message}"); }
         }
         return success ? 0 : 1;
+    }
+
+    static void CheckFreshLaunch()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Require(Path.IsPathFullyQualified(local), "absolute Windows Local AppData");
+        Require(StateStore.ForUser().PathToState == Path.Combine(local, "High Templar", "state.dat"), "production settings path");
+        string folder = Path.Combine(local, "HighTemplarFirstLaunchTest-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(folder, "state.dat");
+        var store = new StateStore(path);
+        Require(!Directory.Exists(folder), "fresh profile directory");
+        try
+        {
+            ApplicationConfiguration.Initialize();
+            var defaults = store.Load();
+            Require(File.Exists(path), "first launch created state file");
+            Require(defaults.Key == "" && defaults.Last == Mode.Clean && defaults.Shortcut == Keys.F9 &&
+                defaults.Auto && defaults.Learning == Level.High, "first launch defaults");
+            Require(store.Load().Last == defaults.Last, "current-user DPAPI readback");
+            Require(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("\"Learning\""), "no plaintext settings");
+
+            using var toolbar = new Toolbar(store, defaults);
+            bool shown = false;
+            toolbar.Shown += (_, _) => toolbar.BeginInvoke(() =>
+            {
+                shown = toolbar.Visible;
+                Application.ExitThread();
+            });
+            Application.Run(toolbar);
+            Require(shown, "toolbar reached Shown with clean defaults");
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+        }
     }
 
     static void CheckState()
@@ -91,6 +130,25 @@ static class Verification
                 Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
                     Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
         }
+    }
+
+    static void CheckDictation()
+    {
+        var activity = new SpeechActivity();
+        activity.Observe(600);
+        activity.Observe(0);
+        Require(!activity.Heard, "ignore isolated noise");
+        activity.Observe(600);
+        activity.Observe(800);
+        for (int i = 0; i < 19; i++) activity.Observe(0);
+        Require(activity.Heard && activity.QuietMs == 1900, "pause below default");
+        activity.Observe(0);
+        Require(activity.QuietMs == 2000, "default silence threshold");
+        activity.Observe(600);
+        Require(activity.QuietMs == 0, "speech resets pause");
+        Require(StopKeys.Intercept(32,true,false,true) && StopKeys.Intercept(13,true,false,true), "manual stop");
+        Require(StopKeys.Intercept(13,false,true,true) && !StopKeys.Intercept(32,false,true,true), "protect Enter only");
+        Require(!StopKeys.Intercept(13,false,false,true) && !StopKeys.Intercept(13,true,true,false), "release after guard or focus switch");
     }
 
     static void CheckWave()

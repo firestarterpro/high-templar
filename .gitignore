@@ -7,6 +7,8 @@ obj/
 *.sqlite*
 *.db*
 *.wav
+!Assets/start.wav
+!Assets/stop.wav
 *.dat
 *.tmp
 publish/

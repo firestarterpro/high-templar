@@ -47,8 +47,13 @@ sealed record Target(nint Window, int Process, int[]? Element, string App)
     public bool Matches()
     {
         var current = Capture();
-        return Element is { Length: > 0 } && current?.Window == Window && current.Process == Process &&
-            current.Element is { Length: > 0 } other && Element.SequenceEqual(other);
+        if (current == null || current.Window != Window || current.Process != Process) return false;
+        // If the exact editable element is still tracked, require it to match.
+        if (Element is { Length: > 0 } && current.Element is { Length: > 0 } other && !Element.SequenceEqual(other))
+            return false;
+        // Otherwise the same foreground window is enough: focus may have moved
+        // between fields inside the target app while dictating.
+        return true;
     }
 }
 
@@ -62,7 +67,7 @@ static class Desktop
     {
         LastInsertion = 0;
         Reason = "Clipboard or focus changed before insertion";
-        if (target?.Element == null) return Skip("Could not identify the original text field");
+        if (target == null) return Skip("Could not identify the destination window");
         for (int i = 0; i < 30 && ModifiersHeld(); i++) await Task.Delay(25);
         if (ModifiersHeld()) return Skip("A modifier key is still held");
         if (!target.Matches()) return Skip("Focus moved to another field");

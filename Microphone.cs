@@ -9,10 +9,15 @@ sealed class SpeechActivity
     public bool Heard { get; private set; }
     public int QuietMs { get; private set; }
     public int LevelPercent { get; private set; }
+    /// <summary>0–100. 88 keeps the calibrated threshold; higher picks up quieter speech.</summary>
+    public int Sensitivity { get; set; } = 88;
     public void Observe(double rms)
     {
-        LevelPercent = Math.Min(100, (int)(rms / 45));
-        if (rms > 230) { voiced++; QuietMs = 0; Heard |= voiced >= 2; }
+        // Keep the calibrated threshold at the default sensitivity, but let the
+        // launch-console slider trade noise rejection for quiet-room pickup.
+        double threshold = 260 - 1.7 * Sensitivity;
+        LevelPercent = Math.Min(100, (int)(rms / 20 * (0.55 + Sensitivity / 110.0)));
+        if (rms > threshold) { voiced++; QuietMs = 0; Heard |= voiced >= 2; }
         else { voiced = 0; QuietMs += 100; }
     }
 }

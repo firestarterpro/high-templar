@@ -24,7 +24,9 @@ sealed class State
     public int GuardMs { get; set; } = 1000;
     public bool Pinned { get; set; }
     public bool Compact { get; set; }
-    public bool Sounds { get; set; }
+    public bool Sounds { get; set; } = true;
+    public bool EmojiEnabled { get; set; } = false;
+    public int Sensitivity { get; set; } = 88;
     public string InputDevice { get; set; } = "";
     public int? WindowX { get; set; }
     public int? WindowY { get; set; }
@@ -32,6 +34,11 @@ sealed class State
     public bool Auto { get; set; } = true;
     public Level Learning { get; set; } = Level.High;
     public Keys Shortcut { get; set; } = Keys.F9;
+    public bool UseOffline { get; set; }
+    public bool UseOpenAI { get; set; }
+    public string OpenAIKey { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ActiveKey => UseOpenAI ? OpenAIKey : Key;
     public string Key { get; set; } = "";
     public List<Entry> History { get; set; } = [];
     public List<Preference> Preferences { get; set; } = [];

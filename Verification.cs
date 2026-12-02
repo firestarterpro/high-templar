@@ -13,10 +13,11 @@ static class Verification
     {
         var checks = new (string Name, Action Run)[]
         {
-            ("Fresh first launch creates protected settings and shows the toolbar", CheckFreshLaunch),
+            ("Fresh first launch creates protected settings", CheckFreshLaunch),
             ("Auto mode, learning levels, scope, and retention", CheckState),
             ("DPAPI encryption and persisted settings", CheckStorage),
             ("WAV framing", CheckWave),
+            ("Embedded recording cues and alternate provider routing", () => CheckAlternate().GetAwaiter().GetResult()),
             ("Speech pause and manual stop-key policy", CheckDictation),
             ("Groq request shape, mode prompts, original text, and error mapping", () => CheckProvider().GetAwaiter().GetResult())
         };
@@ -44,19 +45,9 @@ static class Verification
             var defaults = store.Load();
             Require(File.Exists(path), "first launch created state file");
             Require(defaults.Key == "" && defaults.Last == Mode.Clean && defaults.Shortcut == Keys.F9 &&
-                defaults.Auto && defaults.Learning == Level.High, "first launch defaults");
+                defaults.Auto && defaults.Learning == Level.High && defaults.Sensitivity == 88, "first launch defaults");
             Require(store.Load().Last == defaults.Last, "current-user DPAPI readback");
             Require(!Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("\"Learning\""), "no plaintext settings");
-
-            using var toolbar = new Toolbar(store, defaults);
-            bool shown = false;
-            toolbar.Shown += (_, _) => toolbar.BeginInvoke(() =>
-            {
-                shown = toolbar.Visible;
-                Application.ExitThread();
-            });
-            Application.Run(toolbar);
-            Require(shown, "toolbar reached Shown with clean defaults");
         }
         finally
         {
@@ -163,6 +154,29 @@ static class Verification
                 wave.AsSpan(44).SequenceEqual(new byte[] { 1, 2, 3, 4 }), "valid PCM WAV");
         }
         finally { Marshal.FreeHGlobal(pcm); }
+    }
+
+    static async Task CheckAlternate()
+    {
+        Require(Cues.Start.IsLoadCompleted && Cues.Stop.IsLoadCompleted, "embedded sound cues");
+        var state = new State { Key = "groq-fixture", OpenAIKey = "alternate-fixture", UseOpenAI = true };
+        using var http = new HttpClient(new Fixture(async req =>
+        {
+            Require(req.RequestUri!.Host == "api.openai.com" && req.Headers.Authorization?.Parameter == "alternate-fixture", "isolated key and host");
+            string body = await req.Content!.ReadAsStringAsync();
+            if (req.RequestUri.AbsolutePath.EndsWith("/audio/transcriptions"))
+            {
+                Require(body.Contains("gpt-transcribe"), "alternate speech model");
+                return Reply("{\"text\":\"example\"}");
+            }
+            Require(body.Contains("gpt-5.5"), "alternate text model");
+            return Reply("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Example.\"}}]}");
+        }));
+        var provider = new Groq(http, true);
+        string raw = await provider.Transcribe("RIFF"u8.ToArray(), state.ActiveKey, []);
+        Require(await provider.Transform(raw, Mode.Clean, state.ActiveKey, []) == "Example.", "alternate transformation");
+        state.UseOpenAI = false;
+        Require(state.ActiveKey == "groq-fixture", "restore original provider key");
     }
 
     static async Task CheckProvider()

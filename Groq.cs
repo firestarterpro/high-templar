@@ -7,11 +7,11 @@ using System.Text.Json;
 
 namespace HighTemplar;
 
-sealed class Groq(HttpClient http)
+sealed class Groq(HttpClient http, bool openAI = false)
 {
-    const string SpeechModel = "whisper-large-v3-turbo";
-    const string TextModel = "openai/gpt-oss-20b";
-    const string Api = "https://api.groq.com/openai/v1/";
+    string SpeechModel => openAI ? "gpt-transcribe" : "whisper-large-v3-turbo";
+    string TextModel => openAI ? "gpt-5.5" : "openai/gpt-oss-20b";
+    string Api => openAI ? "https://api.openai.com/v1/" : "https://api.groq.com/openai/v1/";
 
     public async Task<string> Transcribe(byte[] wave, string key, IEnumerable<string> terms)
     {
@@ -35,7 +35,7 @@ sealed class Groq(HttpClient http)
         {
             model = TextModel,
             reasoning_effort = "low",
-            temperature = 0.2,
+
             max_completion_tokens = 3000,
             messages = new[]
             {
@@ -46,12 +46,12 @@ sealed class Groq(HttpClient http)
         var result = await Send("chat/completions", key, body, TimeSpan.FromSeconds(mode is Mode.PromptBuilder or Mode.Formal ? 20 : 10));
         var choice = result.GetProperty("choices")[0];
         if (choice.GetProperty("finish_reason").GetString() != "stop")
-            throw new InvalidOperationException("Groq returned an incomplete rewrite.");
+            throw new InvalidOperationException("Provider returned an incomplete rewrite.");
         return Read(choice.GetProperty("message").GetProperty("content"));
     }
 
     static string Read(JsonElement value) => value.GetString()?.Trim() is { Length: > 0 } result
-        ? result : throw new InvalidOperationException("Groq returned no text.");
+        ? result : throw new InvalidOperationException("Provider returned no text.");
 
     async Task<JsonElement> Send(string route, string key, HttpContent body, TimeSpan timeout)
     {
@@ -62,9 +62,9 @@ sealed class Groq(HttpClient http)
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(response.StatusCode switch
             {
-                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Groq rejected the API key or model access.",
-                HttpStatusCode.TooManyRequests => "Groq rate limit reached. Try again later.",
-                _ => $"Groq returned HTTP {(int)response.StatusCode}."
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Provider rejected the API key or model access.",
+                HttpStatusCode.TooManyRequests => "Provider rate limit reached. Try again later.",
+                _ => $"Provider returned HTTP {(int)response.StatusCode}."
             });
         using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token));
         return document.RootElement.Clone();

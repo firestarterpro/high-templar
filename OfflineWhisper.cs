@@ -12,7 +12,7 @@ static class OfflineWhisper
 
     public static async Task<string> Transcribe(byte[] wav)
     {
-        if (!Installed) throw new InvalidOperationException("Offline files are missing. Extract the entire Psionic Speech package.");
+        if (!Installed) throw new InvalidOperationException("Offline files are missing. Extract the entire High Templar: Psionic Speech package.");
         string path = Path.Combine(Path.GetTempPath(), $"psionic-{Guid.NewGuid():N}.wav");
         try
         {

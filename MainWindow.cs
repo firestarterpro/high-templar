@@ -80,7 +80,7 @@ sealed class MainWindow : Form
         menu.Items.Add("Show toolbar", null, (_, _) => Reveal());
         menu.Items.Add("Copy transcript", null, (_, _) => Copy(result));
         menu.Items.Add("Exit", null, (_, _) => { exiting = true; Close(); });
-        tray = new NotifyIcon { Text = "Psionic Speech", Icon = Icon, Visible = true, ContextMenuStrip = menu };
+        tray = new NotifyIcon { Text = "High Templar: Psionic Speech", Icon = Icon, Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Reveal();
 
         Shown += async (_, _) =>
@@ -215,7 +215,7 @@ sealed class MainWindow : Form
         }
         catch (Exception error)
         {
-            MessageBox.Show($"Psionic Speech could not start its interface.\n\n{StartupFailure.Code(error)}", "Psionic Speech");
+            MessageBox.Show($"High Templar: Psionic Speech could not start its interface.\n\n{StartupFailure.Code(error)}", "High Templar");
             exiting = true;
             Close();
         }
@@ -224,7 +224,7 @@ sealed class MainWindow : Form
     static void InstallPrompt()
     {
         var answer = MessageBox.Show(
-            "Psionic Speech needs the Microsoft Edge WebView2 Runtime.\n\nInstall it now from Microsoft?",
+            "High Templar: Psionic Speech needs the Microsoft Edge WebView2 Runtime.\n\nInstall it now from Microsoft?",
             "Psionic Speech — missing WebView2 Runtime",
             MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (answer == DialogResult.Yes)
@@ -690,7 +690,7 @@ sealed class MainWindow : Form
             bool pasted = await Desktop.Paste(target, result, clipboard, Handle);
             if (pasted) inserted = Desktop.LastInsertion;
             Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason + " · Copy available"));
-            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "Psionic Speech", statusText, ToolTipIcon.Info);
+            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar: Psionic Speech", statusText, ToolTipIcon.Info);
         }
         catch (Exception error) { if (!exiting) Status(Error(error)); }
         finally

@@ -8,35 +8,41 @@
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-view="normal">
 <svg class="sprite" aria-hidden="true">
-  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.9-.8-.8-2.1-.8-2.9 0Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.9A12.9 12.9 0 0 1 22 2a12.9 12.9 0 0 1-6.1 11 22 22 0 0 1-3.9 2Z"/><path d="M9 12H4s.5-2.8 2-4c1.6-1.3 5 0 5 0"/><path d="M12 15v5s2.8-.5 4-2c1.3-1.6 0-5 0-5"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
-  <symbol id="i-pin" viewBox="0 0 24 24"><path d="m12 17 5-5-1-1-1-4 2-2-4 1-2-2-4-1 1 4-2 2 4 1 1 1-5 5"/><path d="m9 14-5 5"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 2.5 17 9v2H7V9Z"/><path d="M12 11v6.5"/><path d="m9.5 20.5 2.5-3 2.5 3"/><circle cx="12" cy="4.6" r="1"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2c1 4 4 5 4 8a4 4 0 1 1-8 0c0-1 .3-1.8 1-2.5C9.5 9.5 12 6 12 2Z"/><path d="M12 22c4 0 7-2.7 7-6.5 0-2.4-1.3-3.7-2-4.5.2 2.3-.8 3.8-2 4.5.2-2-.5-3.5-1.5-4.5.1 2.6-1.5 3.5-1.5 5.5 0 1.2-.7 2-1.5 2.4"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
   <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></symbol>
-  <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 3h13l3 3v15H4Z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></symbol>
-  <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M14 4l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"/><path d="m19 12 .7 2.3L22 15l-2.3.7L19 18l-.7-2.3L16 15l2.3-.7Z"/></symbol>
-  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12h2l2-6 3 12 3-16 3 14 2-6 2 2h3"/></symbol>
+  <symbol id="i-default" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></symbol>
+  <symbol id="i-short" viewBox="0 0 24 24"><path d="M4 7h10M4 12h16M4 17h7"/></symbol>
+  <symbol id="i-formal" viewBox="0 0 24 24"><path d="M12 3 5 7v6c0 4 3 6.5 7 8 4-1.5 7-4 7-8V7Z"/><path d="M9.5 11.5 11 13l3.5-3.5"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5M13 4l-2 16"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-prompt" viewBox="0 0 24 24"><path d="M3 5h18v11H8l-5 4z"/><path d="m7 9 2.5 2L7 13M12.5 13H16"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></symbol>
 </svg>
 
 <div id="titlebar">
   <div class="tb-brand">
-    <svg class="ic tb-ic"><use href="#i-rocket"/></svg>
+    <img class="tb-emblem" src="templar.png" alt="">
     <span>PSIONIC SPEECH</span>
-    <em>LAUNCH CONSOLE</em>
   </div>
   <div class="tb-controls">
-    <button type="button" data-win="minimize" aria-label="Minimize"><svg class="ic"><use href="#i-min"/></svg></button>
-    <button type="button" data-win="toggleMaximize" aria-label="Maximize"><svg class="ic"><use href="#i-max"/></svg></button>
-    <button type="button" data-win="close" class="danger" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <button type="button" data-win="minimize" aria-label="Minimize" data-tip="Minimize the console."><svg class="ic"><use href="#i-min"/></svg></button>
+    <button type="button" data-win="toggleMaximize" aria-label="Maximize" data-tip="Maximize or restore the console."><svg class="ic"><use href="#i-max"/></svg></button>
+    <button type="button" data-win="close" class="danger" aria-label="Close" data-tip="Close the console (Alt+F4 hides it to the tray)."><svg class="ic"><use href="#i-close"/></svg></button>
   </div>
 </div>
 
@@ -44,145 +50,218 @@
   <div id="embers" aria-hidden="true"></div>
   <div class="shell">
     <div class="hazard band"></div>
-    <header class="glass neon">
+    <header class="glass neon topbar">
       <div class="brand">
-        <div class="badge" aria-hidden="true"><svg class="ic"><use href="#i-rocket"/></svg></div>
-        <div class="brand-copy">
-          <h1>PSIONIC <span>SPEECH</span></h1>
-          <p>EMBERS OF THE LEXICON</p>
-        </div>
+        <div class="badge"><img src="templar.png" alt="High Templar emblem"></div>
+        <h1>PSIONIC <span>SPEECH</span></h1>
       </div>
-      <nav aria-label="Main tabs">
-        <button type="button" class="nav-btn active" data-nav="dictation">DICTATION</button>
-        <button type="button" class="nav-btn" data-open="syntax">SYNTAX</button>
-        <button type="button" class="nav-btn" id="pinBtn" aria-pressed="false"><svg class="ic"><use href="#i-pin"/></svg> PIN</button>
-        <button type="button" class="nav-btn" id="compactBtn" aria-pressed="false"><svg class="ic"><use href="#i-max"/></svg> COMPACT</button>
-        <button type="button" class="gear" id="settingsBtn" aria-label="Settings"><svg class="ic"><use href="#i-gear"/></svg></button>
+      <nav class="nav" aria-label="Console actions">
+        <button type="button" class="nav-btn active" data-nav="dictation" data-tip="Dictation — the main console. Click to close panels and return to the transcript.">DICTATION</button>
+        <button type="button" class="nav-btn" data-open="syntax" data-tip="Syntax — the voice commands the engine understands, plus everything it has learned from your corrections.">SYNTAX</button>
+        <button type="button" class="nav-btn" id="pinBtn" aria-pressed="false" data-tip="Pin — keep the console above every other window while it is pressed.">PIN</button>
+        <button type="button" class="nav-btn view-btn" id="viewBtn" data-tip="View — cycle Mini, Compact, Normal and Transcript window sizes.">
+          <svg class="ic"><use href="#i-expand"/></svg><span id="viewName">NORMAL</span>
+        </button>
+        <button type="button" class="nav-btn" id="logsBtn" aria-pressed="false" aria-controls="logPanel" aria-expanded="false" data-tip="Logs — show or hide the recent flight log. Click an entry to reload it.">
+          <svg class="ic"><use href="#i-log"/></svg>LOGS<b id="logCount">0</b>
+        </button>
       </nav>
+      <button type="button" class="gear" id="settingsBtn" aria-label="Settings" data-tip="Settings — provider, microphone, shortcut, and the timing desk with every slider.">
+        <svg class="ic"><use href="#i-gear"/></svg>
+      </button>
     </header>
     <div class="hazard thin"></div>
 
     <main class="glass neon panel">
-      <section class="status-row">
-        <div class="status-copy">
-          <div class="status-line">
-            <svg class="ic flame-icon" id="statusFlame"><use href="#i-flame"/></svg>
-            <p id="statusText">Ready · F9 to dictate</p>
+      <section class="hero">
+        <div class="flamebar">
+          <div class="flame-field">
+            <canvas id="wave" aria-label="Microphone level flames"></canvas>
+            <span class="flame-floor" aria-hidden="true"></span>
+            <span class="flame-tag"><b id="levelText">0%</b> VOICE</span>
           </div>
-          <p class="status-meta"><span id="pinMeta">STAY ON TOP FREE</span> · <span id="panelMeta">FULL PANEL</span> · <span id="timer">00:00</span> · <span id="words">0 WORDS</span></p>
         </div>
-        <div class="launch-wrap">
-          <button type="button" id="recordBtn" class="launch" aria-label="Start or stop dictation">
-            <span class="launch-inner"><svg class="ic" id="recordIcon"><use href="#i-rocket"/></svg><span id="recordLabel">LAUNCH</span></span>
+        <div class="hero-side">
+          <button type="button" id="copyBtn" class="icon-btn" data-tip="Copy — put the current transcript on the clipboard."><svg class="ic"><use href="#i-copy"/></svg></button>
+          <button type="button" id="compactPin" class="icon-btn compact-only" aria-pressed="false" data-tip="Pin — keep this panel above every window."><svg class="ic"><use href="#i-pin"/></svg></button>
+          <button type="button" id="compactView" class="icon-btn compact-only" data-tip="View — step to the next window size."><svg class="ic"><use href="#i-expand"/></svg></button>
+          <button type="button" id="recordBtn" class="record" aria-label="Start or stop dictation" data-tip="Record — F9 starts continuous listening and keeps the mic open between phrases. Click again or say “stop listening” to end.">
+            <img class="record-emblem" src="templar.png" alt="">
+            <span id="recordLabel">REC</span>
           </button>
-          <div id="thrust" class="thrust-zone hidden" aria-hidden="true">
-            <div class="flame"></div>
-            <span>THRUST ON</span>
-          </div>
-          <span id="standby" class="standby">STANDBY</span>
         </div>
       </section>
 
-      <section class="modes">
-        <p class="eyebrow">MODE // SELECT TO RE-TRANSFORM</p>
-        <div id="modeGrid" class="mode-grid" role="group" aria-label="Transformation modes"></div>
+      <section class="modes" aria-label="Transformation modes">
+        <div id="modeGrid" class="mode-grid" role="group"></div>
       </section>
 
       <section class="controls">
-        <button type="button" class="check" id="autoBtn" aria-pressed="false"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Auto Mode</span></button>
-        <button type="button" class="check" id="learnBtn" aria-pressed="false"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Learning <b id="learnBadge">HIGH</b></span></button>
-        <div class="sens">
+        <button type="button" class="check" id="autoBtn" aria-pressed="false" data-tip="Auto Mode — picks the transformation for you from what you say, the app you are in, and the modes you have used there. Turn it off to lock the plate you selected.">
+          <span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Auto Mode</span>
+        </button>
+        <div class="sens" data-tip="Sensitivity — how quiet a sound can be before the microphone ignores it. Higher hears soft speech but also more room noise.">
           <span>LOW</span>
           <input id="sensSlider" type="range" min="0" max="100" step="1" value="88" aria-label="Microphone sensitivity">
           <span>HIGH</span>
           <span class="tag" id="sensBadge">High</span>
         </div>
-        <button type="button" class="check" id="soundBtn" aria-pressed="false"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Sound</span></button>
-        <button type="button" class="check" id="emojiBtn" aria-pressed="false"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Emoji</span></button>
-        <div class="meter">
-          <svg class="ic"><use href="#i-flame"/></svg>
-          <canvas id="wave" aria-label="Microphone level"></canvas>
-          <span id="levelText">0%</span>
+        <button type="button" class="check" id="soundBtn" aria-pressed="false" data-tip="Sound — play a short built-in cue when a listening session starts and ends.">
+          <span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Sound</span>
+        </button>
+        <button type="button" class="check" id="emojiBtn" aria-pressed="false" data-tip="Emoji — allow a fitting emoji when the rewritten tone calls for one. Off keeps output plain.">
+          <span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Emoji</span>
+        </button>
+        <div class="status-block">
+          <p id="statusText">Ready · F9 to dictate</p>
+          <p class="status-meta"><span id="timer">00:00</span><span class="sep">·</span><span id="words">0 WORDS</span></p>
         </div>
       </section>
 
       <section class="transcript">
         <div class="row between">
-          <span class="eyebrow">▸ TRANSCRIPT TERMINAL</span>
-          <span class="term-state" id="termState">○ STANDBY</span>
+          <span class="eyebrow">TRANSCRIPT</span>
+          <span class="term-state" id="termState">STANDBY</span>
         </div>
         <div class="terminal">
           <span class="rivet tl"></span><span class="rivet tr"></span>
-          <textarea id="transcript" rows="6" readonly aria-label="Transcript" placeholder="Awaiting transmission…"></textarea>
-          <button type="button" id="copyBtn" class="copy"><svg class="ic"><use href="#i-copy"/></svg> COPY</button>
+          <textarea id="transcript" rows="1" readonly aria-label="Transcript" placeholder="Awaiting transmission…"></textarea>
           <span id="caret" class="caret hidden" aria-hidden="true">▌</span>
         </div>
       </section>
 
-      <section class="recent">
-        <div class="row between recent-head">
-          <h2>RECENT</h2>
+      <section class="mini-mixer" aria-label="Quick timing mixer">
+        <div class="mini-channel" data-tip="Pause — how long you can stop speaking before the current phrase closes. Raise it if a breath cuts you off.">
+          <span>PAUSE</span>
+          <input id="mmPause" type="range" min="800" max="3000" step="100">
+          <b id="mmPauseValue">1.6s</b>
+        </div>
+        <div class="mini-channel" data-tip="Hard end — the longest a single phrase may run before it is sent for transcription, even mid-sentence.">
+          <span>HARD END</span>
+          <input id="mmHard" type="range" min="10000" max="55000" step="1000">
+          <b id="mmHardValue">45s</b>
+        </div>
+        <div class="mini-channel" data-tip="Idle stop — end the listening session after this long with no speech at all.">
+          <span>IDLE STOP</span>
+          <input id="mmIdle" type="range" min="15000" max="120000" step="5000">
+          <b id="mmIdleValue">60s</b>
+        </div>
+        <div class="mini-channel" data-tip="Enter guard — keep Enter blocked for this long after inserting, so a stray keypress cannot send early.">
+          <span>GUARD</span>
+          <input id="mmGuard" type="range" min="0" max="3000" step="250">
+          <b id="mmGuardValue">1.0s</b>
+        </div>
+      </section>
+
+      <section id="logPanel" class="logs hidden" aria-label="Flight log">
+        <div class="row between logs-head">
+          <h2>FLIGHT LOG <span id="logTotal">0</span></h2>
           <div class="recent-tools">
-            <div class="search"><svg class="ic"><use href="#i-search"/></svg><input id="search" placeholder="SEARCH RECENT…" aria-label="Search recent"></div>
-            <button type="button" id="clearBtn" class="danger-btn"><svg class="ic"><use href="#i-trash"/></svg> CLEAR</button>
+            <div class="search"><svg class="ic"><use href="#i-search"/></svg><input id="search" placeholder="SEARCH LOG…" aria-label="Search log" data-tip="Search — filter the flight log by text or application."></div>
+            <button type="button" id="clearBtn" class="danger-btn" data-tip="Clear — remove every saved transcript. Click twice to confirm."><svg class="ic"><use href="#i-trash"/></svg><span>CLEAR</span></button>
           </div>
         </div>
         <div id="recentList" class="recent-list"></div>
         <p class="hint">Click an entry to load it into the transcript. Hover an entry to reveal Copy.</p>
       </section>
-
-      <footer class="panel-footer">
-        <span><svg class="ic"><use href="#i-flame"/></svg> <span id="footStatus">Ready</span></span>
-        <span>48 HOUR RETENTION · LOCAL FLIGHT LOG</span>
-      </footer>
     </main>
+  </div>
 
-    <footer class="app-footer">
-      <div class="hazard band"></div>
-      <div class="row between">
-        <span>PSIONIC SPEECH // FIRE &amp; ROCKET — LAUNCH CONSOLE</span>
-        <span id="linkNote">MISSION LINK: LIVE · ORANGE / GOLD</span>
-      </div>
-    </footer>
+  <div id="miniBar" aria-label="Mini controls">
+    <button type="button" id="miniRecord" class="mini-btn mini-record" data-tip="Record — start or stop listening."><svg class="ic"><use href="#i-mic"/></svg></button>
+    <button type="button" id="miniPin" class="mini-btn" aria-pressed="false" data-tip="Pin — stay above every window."><svg class="ic"><use href="#i-pin"/></svg></button>
+    <button type="button" id="miniCopy" class="mini-btn" data-tip="Copy the current transcript."><svg class="ic"><use href="#i-copy"/></svg></button>
+    <button type="button" id="miniView" class="mini-btn" data-tip="View — step up to Compact, Normal, or Transcript."><svg class="ic"><use href="#i-expand"/></svg></button>
   </div>
 </div>
 
 <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="modal-card glass neon">
     <div class="hazard thin modal-band"></div>
-    <div class="modal-head"><div><h2 id="settingsTitle">SETTINGS</h2><p class="eyebrow">PROVIDER · VOICE · INPUT</p></div><button type="button" class="ghost small" data-close="settingsModal">✕ CLOSE</button></div>
-    <div class="field">
-      <label for="setProvider">PROVIDER / BOOSTER MODEL</label>
-      <select id="setProvider">
-        <option value="groq">Groq · whisper-large-v3-turbo</option>
-        <option value="openai">OpenAI · paid API</option>
-        <option value="offline">Offline Whisper · English</option>
-      </select>
-      <p class="note" id="providerNote">Recordings and text go to the selected provider.</p>
+    <div class="modal-head">
+      <div><h2 id="settingsTitle">SETTINGS</h2><p class="eyebrow">PROVIDER · VOICE · TIMING DESK</p></div>
+      <button type="button" class="ghost small" data-close="settingsModal">CLOSE</button>
     </div>
-    <div class="field">
-      <label for="setKey">API KEY</label>
-      <input id="setKey" type="password" autocomplete="off" placeholder="Paste API key">
-      <label class="mini-check"><input type="checkbox" id="setRemoveKey"> REMOVE SAVED KEY</label>
-    </div>
+
     <div class="field two">
-      <div><label for="setShortcut">GLOBAL SHORTCUT</label><select id="setShortcut"></select></div>
-      <div><label for="setDevice">MICROPHONE</label><select id="setDevice"><option value="">Windows default microphone</option></select></div>
-    </div>
-    <div class="field">
-      <label>LEARNING</label>
-      <div class="seg" id="learnSeg">
-        <button type="button" data-level="Off">OFF</button><button type="button" data-level="Low">LOW</button><button type="button" data-level="Medium">MED</button><button type="button" data-level="High">HIGH</button>
+      <div data-tip="Provider — where audio and text are sent. Offline Whisper transcribes English only and cannot rewrite modes.">
+        <label for="setProvider">PROVIDER / MODEL</label>
+        <select id="setProvider">
+          <option value="groq">Groq · whisper-large-v3-turbo</option>
+          <option value="openai">OpenAI · paid API</option>
+          <option value="offline">Offline Whisper · English</option>
+        </select>
+        <p class="note" id="providerNote">Recordings and text go to the selected provider.</p>
+      </div>
+      <div>
+        <label for="setKey">API KEY</label>
+        <input id="setKey" type="password" autocomplete="off" placeholder="Paste API key">
+        <label class="mini-check"><input type="checkbox" id="setRemoveKey"> REMOVE SAVED KEY</label>
       </div>
     </div>
-    <div class="field">
-      <label for="setSens">SENSITIVITY <span class="tag" id="setSensLabel">HIGH · 88%</span></label>
-      <input id="setSens" type="range" min="0" max="100" step="1" value="88">
-    </div>
+
     <div class="field two">
-      <div><label for="setPause">PAUSE BEFORE INSERTION <span class="tag" id="setPauseLabel">2 s</span></label><input id="setPause" type="range" min="500" max="5000" step="250" value="2000"></div>
-      <div><label for="setGuard">ENTER PROTECTION <span class="tag" id="setGuardLabel">1 s</span></label><input id="setGuard" type="range" min="0" max="3000" step="250" value="1000"></div>
+      <div data-tip="Shortcut — the global key that starts and stops listening from any app."><label for="setShortcut">GLOBAL SHORTCUT</label><select id="setShortcut"></select></div>
+      <div data-tip="Microphone — the input device to capture. Windows default follows your system setting."><label for="setDevice">MICROPHONE</label><select id="setDevice"><option value="">Windows default microphone</option></select></div>
     </div>
+
+    <div class="field">
+      <button type="button" class="check wide" id="continuousBtn" aria-pressed="true" data-tip="Continuous listening — keep the microphone open across phrases and after each paste. F9 or saying “stop listening” ends the session.">
+        <span class="box"><svg class="ic"><use href="#i-check"/></svg></span>
+        <span>Continuous listening <b>keeps the mic open between phrases</b></span>
+      </button>
+    </div>
+
+    <div class="field">
+      <label>TIMING DESK</label>
+      <div class="desk">
+        <section class="mix-group">
+          <h4>INPUT</h4>
+          <label class="channel" data-tip="Sensitivity — higher hears softer speech; lower rejects more room noise. The threshold is calibrated at 88%.">
+            <span class="ch-name">SENS</span>
+            <input id="fSens" class="fader" type="range" min="0" max="100" step="1">
+            <span class="ch-value" id="fSensValue">88%</span>
+          </label>
+        </section>
+        <section class="mix-group">
+          <h4>PHRASE</h4>
+          <label class="channel" data-tip="Pause — silence allowed before the current phrase closes. The engine adapts this upward in a noisy room.">
+            <span class="ch-name">PAUSE</span>
+            <input id="fPause" class="fader" type="range" min="800" max="3000" step="100">
+            <span class="ch-value" id="fPauseValue">1.6 s</span>
+          </label>
+          <label class="channel" data-tip="Hard end — the longest single phrase. It is finalized and sent at this limit even if you are still speaking.">
+            <span class="ch-name">HARD END</span>
+            <input id="fHard" class="fader" type="range" min="10000" max="55000" step="1000">
+            <span class="ch-value" id="fHardValue">45 s</span>
+          </label>
+          <label class="channel" data-tip="Enter guard — how long Enter stays blocked after insertion, so the paste cannot send itself.">
+            <span class="ch-name">GUARD</span>
+            <input id="fGuard" class="fader" type="range" min="0" max="3000" step="250">
+            <span class="ch-value" id="fGuardValue">1.0 s</span>
+          </label>
+        </section>
+        <section class="mix-group">
+          <h4>SESSION</h4>
+          <label class="channel" data-tip="Idle stop — end the listening session after this much total silence, so a forgotten mic does not stay open.">
+            <span class="ch-name">IDLE STOP</span>
+            <input id="fIdle" class="fader" type="range" min="15000" max="120000" step="5000">
+            <span class="ch-value" id="fIdleValue">60 s</span>
+          </label>
+          <div class="channel learn-channel" data-tip="Learning — how readily the app remembers vocabulary, corrections and per-app modes. Off keeps this session memory-free.">
+            <span class="ch-name">LEARNING</span>
+            <div class="learn-stack" id="learnSeg">
+              <button type="button" data-level="Off">OFF</button>
+              <button type="button" data-level="Low">LOW</button>
+              <button type="button" data-level="Medium">MED</button>
+              <button type="button" data-level="High">HIGH</button>
+            </div>
+            <span class="ch-value" id="fLearnValue">HIGH</span>
+          </div>
+        </section>
+      </div>
+    </div>
+
     <div class="row between modal-actions">
       <span class="note" id="settingsHint">Settings are protected per Windows user.</span>
       <button type="button" id="saveSettingsBtn" class="fire">APPLY SETTINGS <svg class="ic"><use href="#i-check"/></svg></button>
@@ -193,25 +272,25 @@
 <div id="syntaxModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="syntaxTitle">
   <div class="modal-card glass neon">
     <div class="hazard thin modal-band"></div>
-    <div class="modal-head"><div><h2 id="syntaxTitle">SYNTAX // VOICE COMMANDS</h2><p class="eyebrow">SAY THE COMMAND — MISSION CONTROL INTERPRETS THE INTENT</p></div><button type="button" class="ghost small" data-close="syntaxModal">✕ CLOSE</button></div>
+    <div class="modal-head"><div><h2 id="syntaxTitle">SYNTAX // VOICE COMMANDS</h2><p class="eyebrow">SAY THE COMMAND — THE CONSOLE INTERPRETS THE INTENT</p></div><button type="button" class="ghost small" data-close="syntaxModal">CLOSE</button></div>
     <div class="syntax-grid">
       <div><b>“New line”</b><span>Insert a line break</span></div>
       <div><b>“Delete that”</b><span>Remove the last phrase</span></div>
-      <div><b>“Convert to formal”</b><span>Apply Formal mode</span></div>
+      <div><b>“Stop listening”</b><span>End the continuous session</span></div>
       <div><b>“Make it short”</b><span>Apply Shorthand mode</span></div>
       <div><b>“Copy transcript”</b><span>Copy the current text</span></div>
       <div><b>“Clear history”</b><span>Arm the clear-log confirm</span></div>
     </div>
-    <p class="note">Press <b>F9</b> anywhere to start or stop dictation. Mode pills re-transform the loaded transcript; cached modes switch instantly.</p>
+    <p class="note">Press <b>F9</b> anywhere to start or stop listening. Mode plates re-transform the loaded transcript; cached modes switch instantly.</p>
     <div class="row between modal-actions">
       <span class="note">LEARNED SYNTAX: <b id="syntaxCount">0</b> ENTRIES</span>
-      <button type="button" class="danger-btn" id="clearSyntaxBtn"><svg class="ic"><use href="#i-trash"/></svg> CLEAR LEARNED SYNTAX</button>
+      <button type="button" class="danger-btn" id="clearSyntaxBtn"><svg class="ic"><use href="#i-trash"/></svg><span>CLEAR LEARNED SYNTAX</span></button>
     </div>
   </div>
 </div>
 
 <div id="toast" class="toast hidden" role="status"></div>
-<div id="resizeGrip" title="Resize window" aria-hidden="true"></div>
+<div id="tip" class="tip hidden" role="tooltip"></div>
 
 <script src="app.js"></script>
 </body>

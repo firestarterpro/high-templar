@@ -34,10 +34,21 @@ sealed class MainWindow : Form
     bool busy, exiting, hotkey, loaded;
     StopKeys? stopKeys;
     bool manualSession;
-    Rectangle restoreBounds;
-    bool compacted;
+    Rectangle normalBounds;
+    int view;
+    bool session, stopRequested, pumping, segmentHeard;
+    readonly Queue<Segment> segments = new();
     long dragX, dragY;
     RECT dragRect;
+
+    static readonly string[] ViewNames = ["NORMAL", "COMPACT", "MINI", "TRANSCRIPT"];
+
+    // The console shows six plates. Raw and Clean are merged as "Default" (Clean),
+    // Plain English stays available to Auto Mode but is no longer a menu plate.
+    static readonly Mode[] ModeMenu =
+        [Mode.Coding, Mode.PromptBuilder, Mode.Clean, Mode.Shorthand, Mode.Formal, Mode.LlmLowUsage];
+
+    sealed record Segment(byte[] Audio, DateTimeOffset Captured, Target? Target, string App, uint Clipboard);
 
     public MainWindow(StateStore store, State state)
     {
@@ -50,13 +61,20 @@ sealed class MainWindow : Form
         BackColor = Color.FromArgb(10, 7, 5);
         Icon = LoadIcon();
         TopMost = state.Pinned;
-        MinimumSize = new Size(720, 600);
-        Size = new Size(1040, 900);
-        Location = new Point(Screen.PrimaryScreen!.WorkingArea.Right - 1060, Screen.PrimaryScreen.WorkingArea.Top + 40);
+        MinimumSize = new Size(800, 640);
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        int width = Math.Min(1120, Math.Max(MinimumSize.Width, area.Width - 48));
+        int height = Math.Min(920, Math.Max(MinimumSize.Height, area.Height - 48));
+        Size = new Size(width, height);
+        Location = new Point(area.Right - width - 24, area.Top + 24);
         SetStyle(ControlStyles.ResizeRedraw, true);
 
         web.DefaultBackgroundColor = Color.FromArgb(10, 7, 5);
+        web.Dock = DockStyle.None;
+        web.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
         Controls.Add(web);
+        LayoutWeb();
+        ClientSizeChanged += (_, _) => LayoutWeb();
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Show toolbar", null, (_, _) => Reveal());
@@ -68,14 +86,26 @@ sealed class MainWindow : Form
         Shown += async (_, _) =>
         {
             PlaceOnScreen();
-            if (state.Compact) ApplyCompact(true);
+            ApplyViewArgument();
+            ApplyView(state.View, false);
             await StartWebView();
         };
         FormClosing += OnClosing;
         Deactivate += (_, _) => BeginInvoke(() => { if (microphone == null && !busy) lastTarget = Target.Capture() ?? lastTarget; });
-        ResizeEnd += (_, _) => { state.WindowX = Left; state.WindowY = Top; if (!compacted) Save(); };
+        ResizeEnd += (_, _) =>
+        {
+            if (view != 0) return;
+            normalBounds = Bounds;
+            state.WindowX = Left;
+            state.WindowY = Top;
+            Save();
+        };
 
-        limit.Tick += async (_, _) => await FinishAsync();
+        limit.Tick += async (_, _) =>
+        {
+            if (session) await FinalizeSegmentAsync();
+            else await FinishAsync();
+        };
         expiry.Tick += (_, _) => Expire();
         releaseKeys.Tick += (_, _) =>
         {
@@ -89,8 +119,26 @@ sealed class MainWindow : Form
             if (microphone is not { } mic) return;
             mic.Poll();
             Send("onLevelChange", new { level = mic.LevelPercent });
-            if (!manualSession && !mic.Heard && mic.QuietMs >= 10000) CancelRecording("No speech detected");
-            else if (!manualSession && mic.Heard && mic.QuietMs >= state.PauseMs) _ = FinishAsync();
+            if (mic.Heard) segmentHeard = true;
+
+            if (!session)
+            {
+                if (!manualSession && !mic.Heard && mic.QuietMs >= 10000) CancelRecording("No speech detected");
+                else if (!manualSession && mic.Heard && mic.QuietMs >= Math.Max(800, state.PauseMs)) _ = FinishAsync();
+                return;
+            }
+
+            int idle = Math.Clamp(state.IdleStopMs, 15000, 120000);
+            if (segmentHeard)
+            {
+                int hangover = Hangover(mic);
+                bool hard = (DateTimeOffset.UtcNow - captured).TotalMilliseconds >= Math.Clamp(state.HardEndMs, 10000, 55000);
+                if (mic.QuietMs >= hangover || hard) _ = FinalizeSegmentAsync();
+            }
+            else if (mic.QuietMs >= idle)
+            {
+                _ = StopSessionAsync("Stopped · no speech");
+            }
         };
         targetWatch.Tick += (_, _) =>
         {
@@ -108,6 +156,19 @@ sealed class MainWindow : Form
             ?? throw new InvalidOperationException("Missing application icon.");
         using var icon = new Icon(stream);
         return (Icon)icon.Clone();
+    }
+
+    // A thin native frame around the WebView2 lets the form handle resize hit-tests itself.
+    const int EdgeGrip = 6;
+
+    void LayoutWeb()
+    {
+        int inset = Math.Max(3, LogicalToDeviceUnits(EdgeGrip));
+        web.Bounds = new Rectangle(
+            inset,
+            inset,
+            Math.Max(1, ClientSize.Width - inset * 2),
+            Math.Max(1, ClientSize.Height - inset * 2));
     }
 
     void PlaceOnScreen()
@@ -195,7 +256,7 @@ sealed class MainWindow : Form
         {
             case "ready": PushState(); PushHistory(); SendTranscript(); SendStatus(); break;
             case "startDictation": return StartAsync();
-            case "stopDictation": return FinishAsync();
+            case "stopDictation": return StopAsync();
             case "setMode":
                 if (Enum.TryParse<Mode>(Str(a, "mode"), true, out var mode)) return SetModeAsync(mode);
                 break;
@@ -212,7 +273,21 @@ sealed class MainWindow : Form
             case "setSound": state.Sounds = Bool(a, "value", state.Sounds); Save(); PushState(); break;
             case "setEmoji": state.EmojiEnabled = Bool(a, "value", state.EmojiEnabled); Save(); PushState(); break;
             case "setPinned": state.Pinned = TopMost = Bool(a, "value", state.Pinned); Save(); PushState(); break;
-            case "setCompact": state.Compact = Bool(a, "value", state.Compact); ApplyCompact(state.Compact); Save(); PushState(); break;
+            case "setContinuous": state.Continuous = Bool(a, "value", state.Continuous); Save(); PushState(); break;
+            case "setCompact":
+            case "cycleView": CycleView(); break;
+            case "setView": ApplyView(Int(a, "value", state.View)); break;
+            case "setTiming":
+                switch (Str(a, "key"))
+                {
+                    case "pauseMs": state.PauseMs = Math.Clamp(Int(a, "value", state.PauseMs), 800, 3000); break;
+                    case "hardEndMs": state.HardEndMs = Math.Clamp(Int(a, "value", state.HardEndMs), 10000, 55000); break;
+                    case "idleStopMs": state.IdleStopMs = Math.Clamp(Int(a, "value", state.IdleStopMs), 15000, 120000); break;
+                    case "guardMs": state.GuardMs = Math.Clamp(Int(a, "value", state.GuardMs), 0, 3000); break;
+                }
+                if (Bool(a, "save", false)) Save();
+                PushState();
+                break;
             case "setSensitivity":
                 state.Sensitivity = Math.Clamp(Int(a, "value", state.Sensitivity), 0, 100);
                 if (microphone != null) microphone.Activity.Sensitivity = state.Sensitivity;
@@ -228,9 +303,6 @@ sealed class MainWindow : Form
             case "dragStart": DragStart(); break;
             case "dragMove": DragMove(); break;
             case "dragEnd": break;
-            case "resizeStart": ResizeStart(); break;
-            case "resizeMove": ResizeMove(); break;
-            case "resizeEnd": break;
         }
         return Task.CompletedTask;
     }
@@ -251,15 +323,19 @@ sealed class MainWindow : Form
         Send("onStateUpdate", new
         {
             mode = state.Last.ToString(),
-            modes = Enum.GetNames<Mode>(),
+            modes = ModeMenu.Select(mode => mode.ToString()).ToArray(),
             auto = state.Auto,
             learning = state.Learning.ToString(),
             sounds = state.Sounds,
             emoji = state.EmojiEnabled,
             pinned = state.Pinned,
-            compact = state.Compact,
+            continuous = state.Continuous,
+            view = Math.Clamp(state.View, 0, 3),
+            viewName = ViewNames[Math.Clamp(state.View, 0, 3)],
             sensitivity = state.Sensitivity,
             pauseMs = state.PauseMs,
+            hardEndMs = state.HardEndMs,
+            idleStopMs = state.IdleStopMs,
             guardMs = state.GuardMs,
             shortcut = state.Shortcut.ToString(),
             provider = state.UseOffline ? "offline" : state.UseOpenAI ? "openai" : "groq",
@@ -268,6 +344,7 @@ sealed class MainWindow : Form
             device = state.InputDevice,
             devices,
             recording = microphone != null,
+            session,
             busy,
             transcript = result ?? "",
             status = statusText,
@@ -300,7 +377,9 @@ sealed class MainWindow : Form
     // ── Dictation ─────────────────────────────────────────────────────────
     Task StartAsync()
     {
-        if (busy || exiting || microphone != null) return Task.CompletedTask;
+        if (exiting) return Task.CompletedTask;
+        if (microphone != null || session) return StopAsync();
+        if (busy) return Task.CompletedTask;
         if (state.UseOffline ? !OfflineWhisper.Installed : state.ActiveKey.Length == 0)
         {
             Status("Add your API key in Settings.");
@@ -308,6 +387,53 @@ sealed class MainWindow : Form
             Reveal();
             return Task.CompletedTask;
         }
+        return state.Continuous ? BeginSessionAsync() : StartOneShotAsync();
+    }
+
+    Task StopAsync()
+    {
+        if (session) return StopSessionAsync();
+        return FinishAsync();
+    }
+
+    Task BeginSessionAsync()
+    {
+        try
+        {
+            session = true;
+            stopRequested = false;
+            OpenCapture();
+            if (state.Sounds) Cues.Start.Play();
+            Status("Listening · F9 to stop");
+            PushState();
+        }
+        catch (Exception error)
+        {
+            session = false;
+            CleanupRecording();
+            Status(Error(error));
+        }
+        return Task.CompletedTask;
+    }
+
+    void OpenCapture()
+    {
+        target = Target.Capture() ?? lastTarget;
+        clipboard = Desktop.ClipboardSequence();
+        captured = DateTimeOffset.UtcNow;
+        segmentHeard = false;
+        microphone = new Microphone(state.InputDevice);
+        microphone.Activity.Sensitivity = state.Sensitivity;
+        meterClock.Start();
+        limit.Start();
+    }
+
+    int Hangover(Microphone mic) =>
+        Math.Clamp(Math.Max(state.PauseMs, 1200) + Math.Min(800, mic.Activity.NoiseFloor * 2), 1200, 3000);
+
+    Task StartOneShotAsync()
+    {
+        if (busy || exiting || microphone != null) return Task.CompletedTask;
         try
         {
             target = Target.Capture() ?? lastTarget;
@@ -339,6 +465,163 @@ sealed class MainWindow : Form
             Status(Error(error));
         }
         return Task.CompletedTask;
+    }
+
+    async Task FinalizeSegmentAsync()
+    {
+        await Task.CompletedTask;
+        if (microphone is not { } mic) return;
+        microphone = null;
+        limit.Stop();
+        meterClock.Stop();
+        Send("onLevelChange", new { level = 0 });
+        byte[]? audio = null;
+        try { audio = mic.Stop(); }
+        catch (InvalidOperationException) { }
+        finally { mic.Dispose(); }
+
+        // Snapshot the take before OpenCapture resets the target and timestamp.
+        DateTimeOffset segmentCaptured = captured;
+        Target? segmentTarget = target;
+        uint segmentClipboard = clipboard;
+        bool keep = session && !stopRequested;
+        if (keep)
+        {
+            try { OpenCapture(); }
+            catch (Exception error) { session = false; Status(Error(error)); }
+        }
+        if (audio is { Length: > 44 })
+        {
+            segments.Enqueue(new Segment(audio, segmentCaptured, segmentTarget, segmentTarget?.App ?? "", segmentClipboard));
+            _ = PumpAsync();
+        }
+        if (keep) Status(pumping || segments.Count > 0 ? "Listening · processing previous" : "Listening · F9 to stop");
+        else if (segments.Count == 0 && !pumping) Status(Ready());
+        PushState();
+    }
+
+    async Task StopSessionAsync(string? message = null)
+    {
+        await Task.CompletedTask;
+        bool was = session || microphone != null;
+        session = false;
+        stopRequested = true;
+        if (microphone is { } mic)
+        {
+            microphone = null;
+            limit.Stop();
+            meterClock.Stop();
+            Send("onLevelChange", new { level = 0 });
+            byte[]? audio = null;
+            try { audio = mic.Stop(); }
+            catch (InvalidOperationException) { }
+            finally { mic.Dispose(); }
+            if (audio is { Length: > 44 })
+                segments.Enqueue(new Segment(audio, captured, target, target?.App ?? "", clipboard));
+        }
+        if (was && state.Sounds) Cues.Stop.Play();
+        if (segments.Count > 0 || pumping)
+        {
+            Status("Finishing…");
+            _ = PumpAsync();
+        }
+        else
+        {
+            Status(message ?? Ready());
+        }
+        PushState();
+    }
+
+    async Task PumpAsync()
+    {
+        if (pumping) return;
+        pumping = true;
+        try
+        {
+            while (segments.Count > 0)
+            {
+                var segment = segments.Dequeue();
+                busy = true;
+                PushState();
+                Status("Transcribing…");
+                try { await ProcessSegmentAsync(segment); }
+                catch (Exception error) { if (!exiting) Status(Error(error)); }
+                busy = false;
+                PushState();
+            }
+        }
+        finally
+        {
+            pumping = false;
+            busy = false;
+            if (microphone != null && session) Status("Listening · F9 to stop");
+            else if (segments.Count == 0) Status(Ready());
+            PushState();
+            SendStatus();
+        }
+    }
+
+    async Task ProcessSegmentAsync(Segment segment)
+    {
+        byte[] audio = segment.Audio;
+        string app = segment.App;
+        string key = state.ActiveKey;
+        var provider = Provider;
+        var words = state.Relevant(app, Kind.Vocabulary).Concat(state.Relevant(app, Kind.Replacement)).Select(p => p.Value);
+        string raw;
+        try
+        {
+            raw = state.UseOffline ? await OfflineWhisper.Transcribe(audio) : await provider.Transcribe(audio, key, words);
+        }
+        finally { Array.Clear(audio); }
+        if (exiting) return;
+
+        var stopPattern = @"\bstop (listening|dictation)\b[.!?]*";
+        bool stopCommand = System.Text.RegularExpressions.Regex.IsMatch(raw, stopPattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (stopCommand)
+        {
+            raw = System.Text.RegularExpressions.Regex.Replace(raw, stopPattern, "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            if (microphone != null)
+            {
+                microphone.Dispose();
+                microphone = null;
+                limit.Stop();
+                meterClock.Stop();
+                Send("onLevelChange", new { level = 0 });
+            }
+            session = false;
+            stopRequested = true;
+            if (state.Sounds) Cues.Stop.Play();
+        }
+        if (raw.Length == 0)
+        {
+            if (stopCommand) Status("Stopped listening");
+            return;
+        }
+
+        var entry = new Entry(Guid.NewGuid(), segment.Captured, app, raw, []);
+        state.History.Add(entry);
+        latest = entry;
+        result = raw;
+        var mode = state.UseOffline ? Mode.Raw : state.Select(raw, app);
+        state.Last = mode;
+        if (!state.Auto && app.Length > 0) state.Observe(Kind.AppMode, "", mode.ToString(), app);
+        state.ObserveSpeech(raw, app);
+        Save();
+        PushHistory();
+        SendTranscript();
+        PushState();
+        if (mode != Mode.Raw)
+        {
+            Status($"Applying {ModeName(mode)}…");
+            result = await Convert(entry, mode, key, provider, allowHidden: true);
+            SendTranscript();
+            PushHistory();
+        }
+        Save();
+        bool pasted = await Desktop.Paste(segment.Target, result, segment.Clipboard, Handle);
+        Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason));
+        if (stopCommand) Status("Stopped listening");
     }
 
     void CancelRecording(string message)
@@ -551,7 +834,10 @@ sealed class MainWindow : Form
             string value = remove ? "" : key;
             if (state.UseOpenAI) state.OpenAIKey = value; else state.Key = value;
         }
-        state.PauseMs = Math.Clamp(Int(a, "pauseMs", state.PauseMs), 500, 5000);
+        state.Continuous = Bool(a, "continuous", state.Continuous);
+        state.PauseMs = Math.Clamp(Int(a, "pauseMs", state.PauseMs), 800, 3000);
+        state.HardEndMs = Math.Clamp(Int(a, "hardEndMs", state.HardEndMs), 10000, 55000);
+        state.IdleStopMs = Math.Clamp(Int(a, "idleStopMs", state.IdleStopMs), 15000, 120000);
         state.GuardMs = Math.Clamp(Int(a, "guardMs", state.GuardMs), 0, 3000);
         state.Sensitivity = Math.Clamp(Int(a, "sensitivity", state.Sensitivity), 0, 100);
         state.InputDevice = Str(a, "device", state.InputDevice);
@@ -563,20 +849,64 @@ sealed class MainWindow : Form
         }
     }
 
-    void ApplyCompact(bool compact)
+    void CycleView() => ApplyView((view + 1) % ViewNames.Length);
+
+    void ApplyView(int target, bool announce = true)
     {
-        if (compact == compacted && compact) return;
-        if (compact)
+        target = Math.Clamp(target, 0, ViewNames.Length - 1);
+        if (target == view && announce) return;
+        var area = Screen.FromControl(this).WorkingArea;
+        if (view == 0 && target != 0) normalBounds = Bounds;
+        view = target;
+        state.View = target;
+        MinimumSize = target switch
         {
-            restoreBounds = Bounds;
-            var area = Screen.FromControl(this).WorkingArea;
-            Size = new Size(Math.Min(820, area.Width), Math.Min(760, area.Height));
-            compacted = true;
+            1 => new Size(470, 268),
+            2 => new Size(336, 104),
+            3 => new Size(640, 420),
+            _ => new Size(800, 640)
+        };
+        if (target == 0)
+        {
+            int width = Math.Min(1120, Math.Max(MinimumSize.Width, area.Width - 48));
+            int height = Math.Min(920, Math.Max(MinimumSize.Height, area.Height - 48));
+            var bounds = normalBounds.Width > 0
+                ? normalBounds
+                : new Rectangle(area.Right - width - 24, area.Top + 24, width, height);
+            bounds.Width = Math.Clamp(bounds.Width, MinimumSize.Width, area.Width);
+            bounds.Height = Math.Clamp(bounds.Height, MinimumSize.Height, area.Height);
+            bounds.X = Math.Clamp(bounds.X, area.Left, Math.Max(area.Left, area.Right - bounds.Width));
+            bounds.Y = Math.Clamp(bounds.Y, area.Top, Math.Max(area.Top, area.Bottom - bounds.Height));
+            Bounds = bounds;
         }
-        else if (compacted)
+        else
         {
-            Bounds = restoreBounds;
-            compacted = false;
+            var size = target switch
+            {
+                1 => new Size(520, 300),
+                2 => new Size(380, 118),
+                _ => new Size(900, 640)
+            };
+            int width = Math.Min(size.Width, area.Width);
+            int height = Math.Min(size.Height, area.Height);
+            Bounds = new Rectangle(
+                Math.Clamp(Left + (Width - width) / 2, area.Left, Math.Max(area.Left, area.Right - width)),
+                Math.Clamp(Top + (Height - height) / 2, area.Top, Math.Max(area.Top, area.Bottom - height)),
+                width, height);
+        }
+        LayoutWeb();
+        Send("onViewUpdate", new { view, name = ViewNames[view] });
+        if (announce) { Save(); PushState(); }
+    }
+
+    void ApplyViewArgument()
+    {
+        foreach (string argument in Environment.GetCommandLineArgs())
+        {
+            if (!argument.StartsWith("--view=", StringComparison.OrdinalIgnoreCase)) continue;
+            string name = argument[7..];
+            int index = Array.FindIndex(ViewNames, value => value.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) { state.View = index; return; }
         }
     }
 
@@ -597,23 +927,6 @@ sealed class MainWindow : Form
         SetWindowPos(Handle, 0, (int)x, (int)y, 0, 0, 0x0001 | 0x0004 | 0x0010);
         state.WindowX = (int)x;
         state.WindowY = (int)y;
-    }
-
-    void ResizeStart()
-    {
-        GetWindowRect(Handle, out dragRect);
-        GetCursorPos(out var point);
-        dragX = point.X;
-        dragY = point.Y;
-    }
-
-    void ResizeMove()
-    {
-        if (dragRect.Right == 0 || WindowState != FormWindowState.Normal) return;
-        GetCursorPos(out var point);
-        int width = Math.Max(MinimumSize.Width, dragRect.Right - dragRect.Left + (int)(point.X - dragX));
-        int height = Math.Max(MinimumSize.Height, dragRect.Bottom - dragRect.Top + (int)(point.Y - dragY));
-        SetWindowPos(Handle, 0, 0, 0, width, height, 0x0002 | 0x0004 | 0x0010);
     }
 
     static void OpenExternal(string url)
@@ -648,6 +961,23 @@ sealed class MainWindow : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == 0x0084 && WindowState == FormWindowState.Normal)
+        {
+            int grip = Math.Max(3, LogicalToDeviceUnits(EdgeGrip));
+            long packed = message.LParam.ToInt64();
+            int x = unchecked((short)(packed & 0xFFFF));
+            int y = unchecked((short)((packed >> 16) & 0xFFFF));
+            GetWindowRect(Handle, out var rect);
+            bool left = x >= rect.Left && x < rect.Left + grip;
+            bool right = x < rect.Right && x >= rect.Right - grip;
+            bool top = y >= rect.Top && y < rect.Top + grip;
+            bool bottom = y < rect.Bottom && y >= rect.Bottom - grip;
+            if (left || right || top || bottom)
+            {
+                message.Result = (IntPtr)(top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17 : left ? 10 : right ? 11 : top ? 12 : 15);
+                return;
+            }
+        }
         if (message.Msg == 0x0312 && message.WParam == 1)
         {
             _ = ToggleAsync();
@@ -658,8 +988,9 @@ sealed class MainWindow : Form
 
     async Task ToggleAsync()
     {
-        if (busy || exiting) return;
-        if (microphone != null) { await FinishAsync(); return; }
+        if (exiting) return;
+        if (session || microphone != null) { await StopAsync(); return; }
+        if (busy) return;
         await StartAsync();
     }
 

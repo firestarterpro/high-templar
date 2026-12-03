@@ -6,9 +6,12 @@ namespace HighTemplar;
 sealed class SpeechActivity
 {
     int voiced;
+    double floor;
     public bool Heard { get; private set; }
     public int QuietMs { get; private set; }
     public int LevelPercent { get; private set; }
+    /// <summary>Rolling ambient RMS estimate, used to lengthen the pause hangover in noisy rooms.</summary>
+    public int NoiseFloor { get; private set; }
     /// <summary>0–100. 88 keeps the calibrated threshold; higher picks up quieter speech.</summary>
     public int Sensitivity { get; set; } = 88;
     public void Observe(double rms)
@@ -18,7 +21,13 @@ sealed class SpeechActivity
         double threshold = 260 - 1.7 * Sensitivity;
         LevelPercent = Math.Min(100, (int)(rms / 20 * (0.55 + Sensitivity / 110.0)));
         if (rms > threshold) { voiced++; QuietMs = 0; Heard |= voiced >= 2; }
-        else { voiced = 0; QuietMs += 100; }
+        else
+        {
+            voiced = 0;
+            QuietMs += 100;
+            floor = floor == 0 ? rms : floor * 0.96 + rms * 0.04;
+            NoiseFloor = (int)floor;
+        }
     }
 }
 sealed class Microphone : IDisposable

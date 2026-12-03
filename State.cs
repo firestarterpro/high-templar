@@ -20,10 +20,13 @@ sealed record Preference(Guid Id, Kind Kind, string Input, string Value, string 
 sealed class State
 {
     public bool SilenceStop { get; set; } = true;
-    public int PauseMs { get; set; } = 2000;
+    public int PauseMs { get; set; } = 1600;
+    public int HardEndMs { get; set; } = 45000;
+    public int IdleStopMs { get; set; } = 60000;
+    public bool Continuous { get; set; } = true;
     public int GuardMs { get; set; } = 1000;
     public bool Pinned { get; set; }
-    public bool Compact { get; set; }
+    public int View { get; set; }
     public bool Sounds { get; set; } = true;
     public bool EmojiEnabled { get; set; } = false;
     public int Sensitivity { get; set; } = 88;

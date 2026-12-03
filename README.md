@@ -1,6 +1,6 @@
-# High Templar / Psionic Speech
+# Psionic Speech
 
-High Templar is a Windows tray utility for dictation and text transformation. The visible interface is the **Psionic Speech** launch console: a frameless .NET 8 host that renders local HTML/CSS/JS in Microsoft Edge WebView2. The dictation engine, hotkey, tray icon, and protected state remain C#.
+Psionic Speech is a Windows tray utility for dictation and text transformation. The visible interface is the **Psionic Speech** launch console: a frameless .NET 8 host that renders local HTML/CSS/JS in Microsoft Edge WebView2. The dictation engine, hotkey, tray icon, and protected state remain C#.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Run `HighTemplar.exe`, open **Settings** (gear icon, centered top), and paste a 
 - **Mini mixer** (Settings desk): Five slider channels — Sensitivity, Pause before phrase close, Hard end limit, Idle stop, Enter guard — with live value readouts. Learning level selector (Off/Low/Med/High).
 - **Logs panel**: Collapsed by default, shows `LOGS (n)` in nav. Inline panel below transcript when expanded. Search, per-entry Copy, Clear (double-confirm).
 - **Mini view**: Compact button bar with Record, Pin, Copy, View toggle — for quick access when window is minimized/restored.
-- **Settings modal**: Full studio mixer + provider/key/device + Continuous listening toggle + learning level. DPAPI-protected per-user state under `%LOCALAPPDATA%\High Templar`. "Continuous listening" keeps the mic open across phrases; F9 or "stop listening" ends the session.
+- **Settings modal**: Full studio mixer + provider/key/device + Continuous listening toggle + learning level. DPAPI-protected per-user state under `%LOCALAPPDATA%\. "Continuous listening" keeps the mic open across phrases; F9 or "stop listening" ends the session.
 - **Syntax modal**: Voice command reference + learned syntax count. Clear learned syntax action.
 
 ## Views (cycle with View button / mini View button)
@@ -88,4 +88,4 @@ Removed or obsoleted files (moved to recycle bin / noted):
 ## Whisper Offline & Portable Builds
 
 - `bin\Release\PsionicSpeechOffline\Offline` contains the Whisper native runtime (`ggml-base.dll`, `ggml-cpu.dll`, `whisper.dll`, `whisper-cli.exe`, `WHISPER-LICENSE.txt`, `ggml-base.en.bin`). When **Offline Whisper** is selected in Settings the app uses these libraries for local English transcription without an internet connection.
-- `bin\Release\PsionicSpeechPortable` contains a standalone `HighTemplar.exe` together with `START-HERE.txt`. This portable build can be copied to any directory and run without installation; it uses the same DPAPI‑protected state under `%LOCALAPPDATA%\High Templar`. Both folders are preserved at each build and will not be cleaned by the MSBuild pipeline.
+- `bin\Release\PsionicSpeechPortable` contains a standalone executable together with `START-HERE.txt`. This portable build can be copied to any directory and run without installation; it uses the same DPAPI‑protected state under `%LOCALAPPDATA%`. Both folders are preserved at each build and will not be cleaned by the MSBuild pipeline.

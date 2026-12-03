@@ -215,7 +215,7 @@ sealed class MainWindow : Form
         }
         catch (Exception error)
         {
-            MessageBox.Show($"High Templar could not start its interface.\n\n{StartupFailure.Code(error)}", "High Templar");
+            MessageBox.Show($"Psionic Speech could not start its interface.\n\n{StartupFailure.Code(error)}", "Psionic Speech");
             exiting = true;
             Close();
         }
@@ -690,7 +690,7 @@ sealed class MainWindow : Form
             bool pasted = await Desktop.Paste(target, result, clipboard, Handle);
             if (pasted) inserted = Desktop.LastInsertion;
             Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason + " · Copy available"));
-            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar", statusText, ToolTipIcon.Info);
+            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "Psionic Speech", statusText, ToolTipIcon.Info);
         }
         catch (Exception error) { if (!exiting) Status(Error(error)); }
         finally

@@ -1,0 +1,90 @@
+# High Templar 2.0: director handoff (stopping point after Phase 2)
+
+Date: 2026-12-04 (written about 6 PM Central)
+Written by: the first director thread, stopped by the owner ("wait stop", then "let it come to a stopping point, and build a handoff").
+Purpose: let a fresh coordinator and director, in a new Claude project, continue the build without any context from the old thread.
+
+## Read in this order
+
+1. This file.
+2. `docs/handoffs/2026-12-04-owner-build-directive-full.md`: the owner's full directive. This is the instruction set. Sections 16 (stop conditions) and 19 (mandatory stop before Fable) are binding.
+3. `docs/handoffs/2026-12-04-phase2-architecture-map.md`: the architecture map, prototype evidence, and acceptance criteria.
+4. `docs/handoffs/2026-12-04-winui3-build-directive.md`: the shorter in-repo summary (commit 0a2a1a7). If it differs from the full directive, follow the full directive.
+5. `HANDOFF-2026-12-04.md` (working-tree copy, see below): the reliability review of the prototype.
+
+## Where things are
+
+| Item | State |
+|---|---|
+| Repo | `C:\Templar Archives\Forge\High Templar`, remote `firestarterpro/high-templar` (public) |
+| Build branch | `feature/winui3-2-0`, based on `origin/main` 0a2a1a7, pushed |
+| Pull request | Draft [PR 5](https://github.com/firestarterpro/high-templar/pull/5), "High Templar 2.0: functional WinUI 3 rebuild". Stays a draft until functional acceptance. |
+| Local `main` | Still at f864245, one commit behind `origin/main`. It was deliberately not moved. Fast-forward it whenever convenient; nothing local is on it. |
+| Owner's uncommitted work | In the main checkout, carried onto `feature/winui3-2-0` and still uncommitted: `HANDOFF-2026-12-04.md` (reliability-review additions, to keep), and `PasteProbe.cs` plus `Program.cs` (the `--focus-watch` probe). |
+| `Recycle Bin/` | Untracked folder at the repo root holding a built `HighTemplar.exe`, `Offline/`, `PsionicSpeechPortable/`, `START-HERE.txt`. Never commit it. Phase 3 should add `Recycle Bin/` to `.gitignore`. |
+| Worker worktrees | None exist. A Phase 3 worker was started in an isolated worktree and stopped by the owner a few minutes later. It left no commits, no branch and no worktree, so there is **no partial Phase 3 code**. An earlier status message said partial work was kept in a worktree; that was wrong. |
+| Installed app | Unchanged. The prototype is still the Start Menu app. Nothing was installed or uninstalled. |
+| Logitech processes | Never touched. |
+
+## Phase status
+
+- 🟢 **Phase 1: Reconcile.** Done. Local and remote compared, the owner's changes kept, and the feature branch created. Repo intelligence: project id `proj-high-templar`; `scan` and `analyze` run; the task searches found the directive, the reliability handoff and the prototype sources. (Note: `status` does not take `--project` in the current CLI; `scan`, `analyze` and `search` do.)
+- 🟢 **Phase 2: Architecture and criteria.** Done. See `2026-12-04-phase2-architecture-map.md`.
+- 🔴 **Phase 3: Engine, state machine, persistence and tests.** Not started (see above). A ready-to-use worker brief is below.
+- 🔴 **Phase 4: Windows services.** Audio capture, global hotkeys, destination tracking, insertion strategies and app profiles, clipboard policies, and a non-activating HUD window style.
+- 🔴 **Phase 5: WinUI 3 surfaces.** Command Center, Storm HUD, Invocation Palette, single-instance behavior, MVVM Toolkit and DI composition.
+- 🔴 **Phase 6: Logi Cool J IPC.** A transport spike first (named pipes vs local activation/protocol), then the versioned contract, the High Templar endpoint, and the Logi Cool J adapter and mappings. A read-only fact-gathering worker was started and stopped with no results, so this also starts from zero.
+- 🔴 **Phase 7: Acceptance.** Run the automated suite once, then the live matrix from directive section 14. **Each live step needs one bounded test notice and the owner's yes** (microphone, simulated keys, clipboard, external apps, elevated targets, Logi hardware).
+- 🔴 **Phase 8: Install and stop.** Replace the Start Menu entry ("High Templar: Psionic Storm"; shortcut "High Templar - Psionic Storm"), preserve state, and write the final 20-point report plus the Fable handoff. Then STOP. Do not invoke Fable.
+
+## Decisions made so far
+
+1. **Feature branch.** All 2.0 work goes on `feature/winui3-2-0`, with the prototype on `main` as the rollback point.
+2. **`--focus-watch` probe.** Excluded from production and kept uncommitted as a reference. The owner took this default. The review found it can't reproduce the real symptom because nobody speaks during it.
+3. **`HANDOFF-2026-12-04.md` additions.** Preserve. Don't commit them until the owner accepts that text; don't discard them either.
+4. **Layout.** The new solution `HighTemplar.sln` sits at the repo root, with projects under `src/` and tests under `tests/`. The prototype `HighTemplar.csproj` and its files stay buildable until acceptance.
+5. **State location.** The new protected store is `%LOCALAPPDATA%\HighTemplar2\` (DPAPI, CurrentUser). Migration from the prototype's state is read-only and never modifies or deletes the old file.
+6. **Toolchain.** .NET SDK 8.0.428 is installed, and api.nuget.org is reachable. The WinUI 3 templates are **not** installed and Visual Studio was not found, so reference the Windows App SDK NuGet packages directly in a hand-written csproj (unpackaged, `WindowsPackageType=None`). If `dotnet build` can't compile WinUI XAML without Visual Studio, that is a directive stop condition ("required tooling unavailable"): ask the owner once, with options.
+7. **Providers.** Carry over Groq (Whisper Large v3 Turbo for transcription, GPT OSS 20B for transforms, both on Groq's free plan) and the prototype's offline Whisper path. No paid or metered services.
+
+## Working rules for the new project (owner's standing preferences)
+
+- **Director:** Opus 5.5 at Medium effort with Ultracode on. Workers: Haiku for gathering and search, Sonnet for implementation. **Never open or invoke Fable.**
+- **One worktree per worker.** Never let a worker share the main checkout; it holds the owner's uncommitted files. Have each worker commit to its own branch early and often, so a stopped worker still leaves something to merge. (This thread lost its Phase 3 worker's output because nothing had been committed yet.)
+- **A handoff doc at each phase checkpoint** in `docs/handoffs/`, so the next phase can start in a fresh director thread.
+- **Progress updates** show the full phase list with 🟢 completed, 🟡 current, 🔴 pending and ⚠️ blocked. Report only phase transitions, not file-by-file narration.
+- **GitHub is sync only.** Workflows stay manual (never enable automatic Actions). Push once per meaningful stopping point. PRs and merges are pre-approved for this project within the directive's limits, so self-merge after local checks. Never merge anything touching secrets, destructive data operations or unresolved owner decisions.
+- **Test once at the end** of a build. No interim test gates.
+- **Builds** run `dotnet build-server shutdown` afterwards.
+- **Installers** must run from a normal PowerShell window, because the Claude app redirects `%LOCALAPPDATA%`. Give the owner the command instead of running installs from inside Claude.
+- **PowerShell for the owner** is Windows PowerShell 5.1, with all steps in one command wrapped in `& { }` and the output copied to the clipboard.
+- **Never stop the Logitech processes yourself** (logioptionsplus, the Logi agent, LogiPluginService). Logi Cool J has an owner-confirmed stop mode for that.
+- **Logi Cool J public/private split.** The private half is `firestarterpro/logi-cool-j-private`. Never put private profile or hardware evidence in the public repo.
+- **Never commit** secrets, transcripts, audio, private runtime state, `bin/`, `obj/` or `Recycle Bin/`. Deletes go to the Recycle Bin, never permanently.
+
+## Logi Cool J context for Phase 6 (from the coordinator; verify before relying on it)
+
+- The Logi Cool J v3 app is installed at `%LOCALAPPDATA%\LogiCoolJ\app`, with a tray icon, a Settings page and close-to-tray. The repo is `C:\Templar Archives\Forge\Logi.Cool.J`, on branch `v1/integration`, with two untracked files (`REDO_SUGGESTIONS.md`, `REDO_SUMMARY.md`) that aren't ours.
+- Stop mode is owner-verified: it passed at about 2:45 AM Central (commit c903821). Hand Back restores the Logitech processes.
+- Logi Cool J's own Back routing (commit 5546bf0) is **not yet proven** after the Lift sleeps or reconnects.
+- The Lift Back gestures route through Logi Cool J.
+- Experience Lab (branch `experiment/experience-lab-waves`, 30 experiences, not yet reinstalled) has a working pattern for the live Keypad and Dialpad adapter, including auto-reconnect. Reuse it for the High Templar adapter.
+
+## Phase 3 worker brief (ready to reuse)
+
+Give this to a Sonnet worker in its own worktree branched from `feature/winui3-2-0`:
+
+> Implement Phase 3 of High Templar 2.0. Read `docs/handoffs/2026-12-04-phase2-architecture-map.md`, sections 5, 6, 7 and 12 of `docs/handoffs/2026-12-04-owner-build-directive-full.md`, and the Parked and review sections of `HANDOFF-2026-12-04.md`. The prototype (`State.cs`, `Groq.cs`, `OfflineWhisper.cs`, `Microphone.cs`, about 2,450 lines of C# in total) is the behavior reference; don't copy `MainWindow.cs`.
+> Create `HighTemplar.sln` with `src/HighTemplar.Engine` (state machine Idle→Arming→Listening→Segmenting→Transcribing→Transforming→Inserting→Completed/Failed; one coordinator for tap, hold and hands-free; typed `Transcript` with raw and transformed text kept separately; a `ReasonCode` enum including the eight distinct target reasons; `InsertPreference`; `ClipboardPolicy`; pure segmentation functions with startup-sound exclusion, overlap, a hard limit cut at silence, and idle stop on an injectable clock; provider interfaces with bounded, classified retry; raw text persisted through `ITranscriptStore` before any transform or insert; empty or punctuation-only takes never inserted; a last-three recent-transcripts service; a typed `IDiagnostics` event that has no free-text field), `src/HighTemplar.Application` (use cases plus DI registration, with no Win32), and `src/HighTemplar.Persistence` (a DPAPI store at `%LOCALAPPDATA%\HighTemplar2\`, a read-only tested migration from the prototype's state format, and a JSON-lines diagnostics writer). Port the Groq providers behind the interfaces, and port offline Whisper or stub it with a clear reason code. Write xUnit tests in `tests/HighTemplar.Tests` covering every automated item in directive section 14 that does not need Windows services. Add `Recycle Bin/` to `.gitignore`.
+> Rules: deterministic tests (no mic, network, keys, clipboard or real key); never read real user state or credentials; don't modify `PasteProbe.cs`, `Program.cs` or `HANDOFF-2026-12-04.md`; commit early and often on your branch; build and test once at the end, then run `dotnet build-server shutdown`. Report the branch, commit, test counts, what was ported or stubbed, and the interfaces Phase 4 must implement.
+
+Parallel option: a Haiku worker can do the Phase 6 read-only fact gathering at the same time. The questions are: what Logi Cool J v3 is technically (Actions SDK plugin vs standalone app), what IPC it already uses, how keys and dials map and show feedback, how the Experience Lab adapter reconnects, where the public/private split falls, and its uncommitted files.
+
+## Next step
+
+In the new project: the director (Opus 5.5, Medium, Ultracode) reads this file, confirms `feature/winui3-2-0` and PR 5 are as described, and starts Phase 3 with the brief above. Phase 6 fact gathering can run alongside it.
+
+## 🅿️ Parked
+
+- The prototype issues to fix (not carry) are listed in the Phase 2 map: the fixed 700 ms clipboard restore, Win+V history exposure, a failed rewrite dropping the raw text, punctuation-only pastes, and mid-word hard cuts.
+- Update the High Templar project record (`stacks-attacks/index/sources/proj-high-templar.md`) only when the verified state changes. It hasn't changed yet.

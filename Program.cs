@@ -15,6 +15,7 @@ static class Program
             return 0;
         }
         if (args.Contains("--self-test")) return Verification.Run();
+        if (args.Contains("--paste-test")) return PasteProbe.Run();
         using var singleton = new Mutex(true, @"Local\HighTemplar-Toolbar", out bool first);
         if (!first) return RevealRunningToolbar() ? 0 : 1;
         string operation = "Initialize Windows Forms";

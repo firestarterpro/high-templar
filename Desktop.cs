@@ -91,9 +91,10 @@ static class Desktop
                 if (previous != null) RestoreClipboard(previous);
                 return Skip("Windows could not prepare the clipboard");
             }
-            pasted = ClipboardSequence();
         }
         finally { CloseClipboard(); }
+        // Read after closing: the number also moves when the clipboard is closed.
+        pasted = ClipboardSequence();
 
         bool sent = false;
         try

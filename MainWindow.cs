@@ -30,7 +30,15 @@ sealed class MainWindow : Form
     string? result;
     string statusText = "";
     DateTimeOffset captured;
-    uint clipboard;
+    // A paste result stays on the status line this long before an idle message replaces it.
+    const int OutcomeHoldMs = 8000;
+    readonly Timer holdClock = new() { Interval = 250 };
+    long holdUntil;
+    string? heldIdle;
+    // Paste result per log entry, for this run only.
+    readonly Dictionary<Guid, string> outcomes = new();
+    // Window the current session last pasted into, so later segments get a leading space.
+    nint sessionPasted;
     bool busy, exiting, hotkey, loaded;
     StopKeys? stopKeys;
     bool manualSession;
@@ -48,7 +56,7 @@ sealed class MainWindow : Form
     static readonly Mode[] ModeMenu =
         [Mode.Coding, Mode.PromptBuilder, Mode.Clean, Mode.Shorthand, Mode.Formal, Mode.LlmLowUsage];
 
-    sealed record Segment(byte[] Audio, DateTimeOffset Captured, Target? Target, string App, uint Clipboard);
+    sealed record Segment(byte[] Audio, DateTimeOffset Captured, Target? Target, string App);
 
     public MainWindow(StateStore store, State state)
     {
@@ -113,6 +121,10 @@ sealed class MainWindow : Form
             stopKeys.Dispose();
             stopKeys = null;
             releaseKeys.Stop();
+        };
+        holdClock.Tick += (_, _) =>
+        {
+            if (heldIdle is { } idle && Environment.TickCount64 >= holdUntil) Status(idle);
         };
         meterClock.Tick += (_, _) =>
         {
@@ -361,7 +373,8 @@ sealed class MainWindow : Form
         app = entry.App,
         raw = entry.Raw,
         text = entry.Versions.Count > 0 ? entry.Versions[^1].Text : entry.Raw,
-        mode = entry.Versions.Count > 0 ? entry.Versions[^1].Mode.ToString() : Mode.Raw.ToString()
+        mode = entry.Versions.Count > 0 ? entry.Versions[^1].Mode.ToString() : Mode.Raw.ToString(),
+        outcome = outcomes.GetValueOrDefault(entry.Id, "")
     }));
 
     void SendTranscript() => Send("onTranscriptUpdate", new { text = result ?? "", mode = state.Last.ToString() });
@@ -402,6 +415,7 @@ sealed class MainWindow : Form
         {
             session = true;
             stopRequested = false;
+            sessionPasted = 0;
             OpenCapture();
             if (state.Sounds) Cues.Start.Play();
             Status("Listening · F9 to stop");
@@ -419,7 +433,6 @@ sealed class MainWindow : Form
     void OpenCapture()
     {
         target = Target.Capture() ?? lastTarget;
-        clipboard = Desktop.ClipboardSequence();
         captured = DateTimeOffset.UtcNow;
         segmentHeard = false;
         microphone = new Microphone(state.InputDevice);
@@ -437,7 +450,6 @@ sealed class MainWindow : Form
         try
         {
             target = Target.Capture() ?? lastTarget;
-            clipboard = Desktop.ClipboardSequence();
             captured = DateTimeOffset.UtcNow;
             manualSession = !state.SilenceStop;
             if (manualSession && target != null)
@@ -483,7 +495,6 @@ sealed class MainWindow : Form
         // Snapshot the take before OpenCapture resets the target and timestamp.
         DateTimeOffset segmentCaptured = captured;
         Target? segmentTarget = target;
-        uint segmentClipboard = clipboard;
         bool keep = session && !stopRequested;
         if (keep)
         {
@@ -493,11 +504,11 @@ sealed class MainWindow : Form
         // Silence-only takes are never sent: Whisper invents "Thank you." on silence.
         if (audio is { Length: > 44 } && mic.Heard)
         {
-            segments.Enqueue(new Segment(audio, segmentCaptured, segmentTarget, segmentTarget?.App ?? "", segmentClipboard));
+            segments.Enqueue(new Segment(audio, segmentCaptured, segmentTarget, segmentTarget?.App ?? ""));
             _ = PumpAsync();
         }
-        if (keep) Status(pumping || segments.Count > 0 ? "Listening · processing previous" : "Listening · F9 to stop");
-        else if (segments.Count == 0 && !pumping) Status(Ready());
+        if (keep) Idle(pumping || segments.Count > 0 ? "Listening · processing previous" : "Listening · F9 to stop");
+        else if (segments.Count == 0 && !pumping) Idle(Ready());
         PushState();
     }
 
@@ -518,7 +529,7 @@ sealed class MainWindow : Form
             catch (InvalidOperationException) { }
             finally { mic.Dispose(); }
             if (audio is { Length: > 44 } && mic.Heard)
-                segments.Enqueue(new Segment(audio, captured, target, target?.App ?? "", clipboard));
+                segments.Enqueue(new Segment(audio, captured, target, target?.App ?? ""));
         }
         if (was && state.Sounds) Cues.Stop.Play();
         if (segments.Count > 0 || pumping)
@@ -528,7 +539,8 @@ sealed class MainWindow : Form
         }
         else
         {
-            Status(message ?? Ready());
+            if (message != null) Status(message);
+            else Idle(Ready());
         }
         PushState();
     }
@@ -555,8 +567,8 @@ sealed class MainWindow : Form
         {
             pumping = false;
             busy = false;
-            if (microphone != null && session) Status("Listening · F9 to stop");
-            else if (segments.Count == 0) Status(Ready());
+            if (microphone != null && session) Idle("Listening · F9 to stop");
+            else if (segments.Count == 0) Idle(Ready());
             PushState();
             SendStatus();
         }
@@ -620,9 +632,32 @@ sealed class MainWindow : Form
             PushHistory();
         }
         Save();
-        bool pasted = await Desktop.Paste(segment.Target, result, segment.Clipboard, Handle);
-        Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason));
-        if (stopCommand) Status("Stopped listening");
+        // Segments are trimmed, so later ones in the same window need a space to stay apart.
+        nint window = segment.Target?.Window ?? 0;
+        bool pasted = await Desktop.Paste(segment.Target, window != 0 && window == sessionPasted ? " " + result : result, Handle);
+        if (pasted) sessionPasted = window;
+        Outcome(entry, mode, pasted, stopCommand ? " · Stopped listening" : "");
+    }
+
+    // Shows the paste result, holds it on the status line and records it in the log.
+    void Outcome(Entry entry, Mode mode, bool pasted, string suffix = "")
+    {
+        string text = pasted
+            ? "Pasted" + (Desktop.Note.Length > 0 ? " · " + Desktop.Note : "")
+            : "Not pasted: " + Desktop.Reason + " · Copy available";
+        outcomes[entry.Id] = text;
+        PushHistory();
+        Status(ModeName(mode) + " · " + text + suffix);
+        holdUntil = Environment.TickCount64 + OutcomeHoldMs;
+        if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar: Psionic Storm", statusText, ToolTipIcon.Info);
+    }
+
+    // Idle messages wait until a held paste result has been readable long enough.
+    void Idle(string message)
+    {
+        if (Environment.TickCount64 >= holdUntil) { Status(message); return; }
+        heldIdle = message;
+        holdClock.Start();
     }
 
     void CancelRecording(string message)
@@ -693,10 +728,9 @@ sealed class MainWindow : Form
                 PushHistory();
             }
             Save();
-            bool pasted = await Desktop.Paste(target, result, clipboard, Handle);
+            bool pasted = await Desktop.Paste(target, result, Handle);
             if (pasted) inserted = Desktop.LastInsertion;
-            Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason + " · Copy available"));
-            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar: Psionic Storm", statusText, ToolTipIcon.Info);
+            Outcome(entry, mode, pasted);
         }
         catch (Exception error) { if (!exiting) Status(Error(error)); }
         finally
@@ -1042,6 +1076,9 @@ sealed class MainWindow : Form
 
     void Status(string message)
     {
+        holdUntil = 0;
+        heldIdle = null;
+        holdClock.Stop();
         statusText = message;
         SendStatus();
     }

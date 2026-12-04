@@ -715,6 +715,8 @@ h1 span { color: var(--fire); text-shadow: 0 0 26px rgba(255, 106, 0, .55); }
   text-align: left;
 }
 .recent-time { font: 400 11px/1 var(--mono); color: var(--dim); width: 56px; flex: none; }
+.recent-outcome { font: 400 11px/1 var(--mono); color: var(--dim); flex: none; margin-left: auto; }
+.recent-outcome.failed { color: #ff9a6b; }
 .recent-text {
   font: 400 11.5px/1.35 var(--ui);
   color: #ddc6ae;

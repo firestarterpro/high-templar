@@ -1,6 +1,6 @@
-# High Templar: Psionic Speech
+# High Templar: Psionic Storm
 
-High Templar: Psionic Speech is a Windows tray utility for dictation and text transformation. The visible interface is the **Psionic Speech** launch console: a frameless .NET 8 host that renders local HTML/CSS/JS in Microsoft Edge WebView2. The dictation engine, hotkey, tray icon, and protected state remain C#.
+High Templar: Psionic Storm is a Windows tray utility for dictation and text transformation. The visible interface is the **Psionic Storm** launch console: a frameless .NET 8 host that renders local HTML/CSS/JS in Microsoft Edge WebView2. The dictation engine, hotkey, tray icon, and protected state remain C#.
 
 ## Setup
 
@@ -10,7 +10,7 @@ Run `HighTemplar.exe`, open **Settings** (gear icon, centered top), and paste a 
 
 ## Interface
 
-- **Title bar**: `PSIONIC SPEECH` with templar emblem, left-aligned; top-control row right of brand: **Dictation**, **Syntax**, **Pin** (stay on top), **View** (cycle Normal → Compact → Mini → Transcript), **Logs** (toggle flight log), **Gear** (settings).
+- **Title bar**: `PSIONIC STORM` with templar emblem, left-aligned; top-control row right of brand: **Dictation**, **Syntax**, **Pin** (stay on top), **View** (cycle Normal → Compact → Mini → Transcript), **Logs** (toggle flight log), **Gear** (settings).
 - **Mode pills** (single line, 6 plates): **Coding** (blue accent), **Prompt Builder** (purple accent), **Default** (merged Raw+Clean), **Shorthand**, **Formal**, **LLM Low Usage**. 13 px labels. Disabled during recording/processing. Clicking with no loaded transcript shows toast "Mode set — dictate to apply it".
 - **Flame bar** (hero row): Animated fire meter with rising flame tongues, sparks, curling wisps, and pixel crust. Visible even at idle. Left of record button; status block on the right.
 - **Record button**: Templar emblem with `REC` beneath. Starts/stops continuous listening (F9 also works). Emblem animates when active.

@@ -30,7 +30,7 @@ sealed class StopKeys : IDisposable
             if (hook == 0) return;
             try { Application.Run(); }
             finally { UnhookWindowsHookEx(hook); }
-        }) { IsBackground = true, Name = "High Templar: Psionic Speech stop keys" };
+        }) { IsBackground = true, Name = "High Templar: Psionic Storm stop keys" };
         listener.SetApartmentState(ApartmentState.STA);
         listener.Start();
         ready.Wait();

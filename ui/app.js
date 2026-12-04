@@ -351,6 +351,13 @@
       text.className = "recent-text";
       text.textContent = item.text || item.raw || "";
       main.append(time, text);
+      if (item.outcome) {
+        const outcome = document.createElement("span");
+        outcome.className = "recent-outcome" + (item.outcome.startsWith("Pasted") ? "" : " failed");
+        outcome.textContent = item.outcome.startsWith("Pasted") ? "PASTED" : "NOT PASTED";
+        outcome.title = item.outcome;
+        main.appendChild(outcome);
+      }
 
       const actions = document.createElement("span");
       actions.className = "recent-actions";

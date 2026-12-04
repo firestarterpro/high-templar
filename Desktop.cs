@@ -61,39 +61,47 @@ static class Desktop
 {
     public static long LastInsertion { get; private set; }
     public static string Reason { get; private set; } = "";
+    // Set on a successful paste when something the user should know happened.
+    public static string Note { get; private set; } = "";
     static bool Skip(string reason) { Reason = reason; return false; }
 
-    public static async Task<bool> Paste(Target? target, string text, uint originalSequence, nint owner)
+    // Text always goes in through the clipboard and Ctrl+V. Typing it as key
+    // events lost most characters in Windows 11 Notepad while reporting success.
+    public static async Task<bool> Paste(Target? target, string text, nint owner)
     {
         LastInsertion = 0;
-        Reason = "Clipboard or focus changed before insertion";
+        Note = "";
+        Reason = "";
         if (target == null) return Skip("Could not identify the destination window");
         for (int i = 0; i < 30 && ModifiersHeld(); i++) await Task.Delay(25);
         if (ModifiersHeld()) return Skip("A modifier key is still held");
         if (!target.Matches()) return Skip("Focus moved to another field");
-        if (!OpenClipboard(owner)) return Skip("Clipboard is busy");
+        bool opened = false;
+        for (int i = 0; i < 8 && !(opened = OpenClipboard(owner)); i++) await Task.Delay(30);
+        if (!opened) return Skip("Clipboard is busy");
         uint pasted;
         Dictionary<uint, byte[]>? previous;
         try
         {
-            if (ClipboardSequence() != originalSequence || !ReadClipboard(out previous))
+            // A clipboard that cannot be copied back (image, files, private formats)
+            // is replaced by the dictated text instead of being restored.
+            if (!ReadClipboard(out previous)) previous = null;
+            if (!WriteClipboard(text))
             {
-                previous = null;
-                pasted = 0;
+                if (previous != null) RestoreClipboard(previous);
+                return Skip("Windows could not prepare the clipboard");
             }
-            else
-            {
-                if (!WriteClipboard(text)) return Skip("Windows could not prepare the clipboard");
-                pasted = ClipboardSequence();
-            }
+            pasted = ClipboardSequence();
         }
         finally { CloseClipboard(); }
 
-        if (previous == null) return TypeUnicode(target, text);
         bool sent = false;
         try
         {
-            if (!ModifiersHeld() && target.Matches() && ClipboardSequence() == pasted)
+            if (ModifiersHeld()) Reason = "A modifier key was pressed";
+            else if (!target.Matches()) Reason = "Focus moved to another field";
+            else if (ClipboardSequence() != pasted) Reason = "Another program changed the clipboard";
+            else
             {
                 var keys = new[] { Key(0xA2), Key(0x56), Key(0x56, true), Key(0xA2, true) };
                 uint count = SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>());
@@ -104,13 +112,15 @@ static class Desktop
                 }
                 sent = count == keys.Length;
                 if (sent) LastInsertion = Environment.TickCount64;
+                else Reason = "Windows did not accept the paste keys";
                 if (count >= 2) await Task.Delay(700);
             }
+            if (sent && previous == null) Note = "previous clipboard replaced";
             return sent;
         }
         finally
         {
-            for (int retry = 0; retry < 8 && ClipboardSequence() == pasted; retry++)
+            for (int retry = 0; previous != null && retry < 8 && ClipboardSequence() == pasted; retry++)
             {
                 if (OpenClipboard(owner))
                 {
@@ -121,25 +131,6 @@ static class Desktop
                 await Task.Delay(30);
             }
         }
-    }
-
-    static bool TypeUnicode(Target target, string text)
-    {
-        // VK_PACKET inserts text without touching rich clipboard formats or synthesizing Enter.
-        if (text.Any(char.IsControl)) return Skip("Multiline or control text requires a restorable clipboard");
-        if (text.Length > 8192 || !target.Matches() || ModifiersHeld()) return Skip("Could not verify direct text insertion");
-        var keys = new Input[text.Length * 2];
-        for (int i = 0; i < text.Length; i++)
-        {
-            keys[2*i] = Key(0);
-            keys[2*i].Data.Keyboard.Scan = text[i];
-            keys[2*i].Data.Keyboard.Flags = 4;
-            keys[2*i+1] = keys[2*i];
-            keys[2*i+1].Data.Keyboard.Flags = 6;
-        }
-        if (SendInput((uint)keys.Length, keys, Marshal.SizeOf<Input>()) != keys.Length) return Skip("Windows did not accept the full insertion");
-        LastInsertion = Environment.TickCount64;
-        return true;
     }
 
     static bool ReadClipboard(out Dictionary<uint,byte[]> previous)

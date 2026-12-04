@@ -55,7 +55,7 @@ sealed class MainWindow : Form
         this.store = store;
         this.state = state;
 
-        Text = "Psionic Speech";
+        Text = "Psionic Storm";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(10, 7, 5);
@@ -80,7 +80,7 @@ sealed class MainWindow : Form
         menu.Items.Add("Show toolbar", null, (_, _) => Reveal());
         menu.Items.Add("Copy transcript", null, (_, _) => Copy(result));
         menu.Items.Add("Exit", null, (_, _) => { exiting = true; Close(); });
-        tray = new NotifyIcon { Text = "High Templar: Psionic Speech", Icon = Icon, Visible = true, ContextMenuStrip = menu };
+        tray = new NotifyIcon { Text = "High Templar: Psionic Storm", Icon = Icon, Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Reveal();
 
         Shown += async (_, _) =>
@@ -215,7 +215,7 @@ sealed class MainWindow : Form
         }
         catch (Exception error)
         {
-            MessageBox.Show($"High Templar: Psionic Speech could not start its interface.\n\n{StartupFailure.Code(error)}", "High Templar");
+            MessageBox.Show($"High Templar: Psionic Storm could not start its interface.\n\n{StartupFailure.Code(error)}", "High Templar");
             exiting = true;
             Close();
         }
@@ -224,8 +224,8 @@ sealed class MainWindow : Form
     static void InstallPrompt()
     {
         var answer = MessageBox.Show(
-            "High Templar: Psionic Speech needs the Microsoft Edge WebView2 Runtime.\n\nInstall it now from Microsoft?",
-            "Psionic Speech — missing WebView2 Runtime",
+            "High Templar: Psionic Storm needs the Microsoft Edge WebView2 Runtime.\n\nInstall it now from Microsoft?",
+            "Psionic Storm — missing WebView2 Runtime",
             MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (answer == DialogResult.Yes)
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://go.microsoft.com/fwlink/p/?LinkId=2124703") { UseShellExecute = true });
@@ -490,7 +490,8 @@ sealed class MainWindow : Form
             try { OpenCapture(); }
             catch (Exception error) { session = false; Status(Error(error)); }
         }
-        if (audio is { Length: > 44 })
+        // Silence-only takes are never sent: Whisper invents "Thank you." on silence.
+        if (audio is { Length: > 44 } && mic.Heard)
         {
             segments.Enqueue(new Segment(audio, segmentCaptured, segmentTarget, segmentTarget?.App ?? "", segmentClipboard));
             _ = PumpAsync();
@@ -516,7 +517,7 @@ sealed class MainWindow : Form
             try { audio = mic.Stop(); }
             catch (InvalidOperationException) { }
             finally { mic.Dispose(); }
-            if (audio is { Length: > 44 })
+            if (audio is { Length: > 44 } && mic.Heard)
                 segments.Enqueue(new Segment(audio, captured, target, target?.App ?? "", clipboard));
         }
         if (was && state.Sounds) Cues.Stop.Play();
@@ -658,6 +659,11 @@ sealed class MainWindow : Form
         try
         {
             using (recording) audio = recording.Stop();
+            if (!recording.Heard)
+            {
+                Status("No speech detected");
+                return;
+            }
             Status("Transcribing…");
             string app = target?.App ?? "";
             string key = state.ActiveKey;
@@ -690,7 +696,7 @@ sealed class MainWindow : Form
             bool pasted = await Desktop.Paste(target, result, clipboard, Handle);
             if (pasted) inserted = Desktop.LastInsertion;
             Status(ModeName(mode) + (pasted ? " · Pasted" : " · " + Desktop.Reason + " · Copy available"));
-            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar: Psionic Speech", statusText, ToolTipIcon.Info);
+            if (!pasted && !Visible) tray.ShowBalloonTip(1600, "High Templar: Psionic Storm", statusText, ToolTipIcon.Info);
         }
         catch (Exception error) { if (!exiting) Status(Error(error)); }
         finally

@@ -20,6 +20,9 @@ sealed class Groq(HttpClient http, bool openAI = false)
         file.Headers.ContentType = new("audio/wav");
         form.Add(file, "file", "dictation.wav");
         form.Add(new StringContent(SpeechModel), "model");
+        // Pin the language and disable sampling so short or quiet clips are not guessed into filler text.
+        form.Add(new StringContent("en"), "language");
+        form.Add(new StringContent("0"), "temperature");
         string vocabulary = string.Join(", ", terms.Where(t => t.Length <= 80).Distinct().Take(12));
         if (vocabulary.Length > 0) form.Add(new StringContent(vocabulary[..Math.Min(400, vocabulary.Length)]), "prompt");
         var root = await Send("audio/transcriptions", key, form, TimeSpan.FromSeconds(25));

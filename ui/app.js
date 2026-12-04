@@ -1,4 +1,4 @@
-/* Psionic Speech — launch console bridge.
+/* Psionic Storm — launch console bridge.
    JS → C#: { action, args } via window.chrome.webview.postMessage
    C# → JS: { type, payload } via window.chrome.webview message event          */
 (() => {
@@ -406,9 +406,15 @@
     );
   }
 
+  let clock = 0;
+  let lastTs = 0;
   function drawFlames(ts) {
     if (!ctx) return;
-    const time = reduced ? 4.2 : ts * 0.001;
+    const dt = lastTs ? Math.min(0.1, (ts - lastTs) * 0.001) : 0;
+    lastTs = ts;
+    // Idle flames burn at a fraction of the speed; speech brings them up to full pace.
+    clock += dt * (document.body.classList.contains("recording") ? 1 : 0.2);
+    const time = reduced ? 4.2 : clock;
     const { width, height, dpr } = sizeCanvas();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -416,7 +422,7 @@
     const active = document.body.classList.contains("recording");
     const target = active ? clamp(level / 100, 0, 1) : 0;
     smooth += (target - smooth) * (target > smooth ? 0.22 : 0.055);
-    const energy = active ? 0.3 + 0.7 * smooth : 0.12 + 0.05 * Math.sin(time * 0.8);
+    const energy = active ? 0.35 + 0.8 * smooth : 0.06 + 0.03 * Math.sin(time * 0.8);
 
     // floor glow
     const glow = ctx.createRadialGradient(width * 0.5, height * 1.05, 4, width * 0.5, height * 1.05, width * 0.55);
@@ -480,7 +486,7 @@
     }
 
     // rising pixel sparks
-    const sparks = active ? 34 : 14;
+    const sparks = active ? 34 : 5;
     for (let i = 0; i < sparks; i++) {
       const seed = (i * 0.6180339887) % 1;
       const speed = 0.14 + (i % 7) * 0.028 + smooth * 0.1;

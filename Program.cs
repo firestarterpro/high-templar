@@ -25,16 +25,16 @@ static class Program
             var store = StateStore.ForUser();
             operation = "Load or initialize local settings";
             var state = store.Load();
-            operation = "Create the Psionic Speech shell";
+            operation = "Create the Psionic Storm shell";
             using var window = new MainWindow(store, state);
-            operation = "Run the Psionic Speech shell";
+            operation = "Run the Psionic Storm shell";
             Application.Run(window);
         }
         catch (Exception error)
         {
             var diagnostic = error is StateAccessException storage ? storage.Message
                 : $"{operation}. {StartupFailure.Code(error)}";
-            MessageBox.Show($"High Templar: Psionic Speech could not start.\n\n{diagnostic}", "High Templar");
+            MessageBox.Show($"High Templar: Psionic Storm could not start.\n\n{diagnostic}", "High Templar");
             return 1;
         }
         return 0;
@@ -61,7 +61,7 @@ static class Program
                 if (!owners.Contains(owner)) return true;
                 var title = new System.Text.StringBuilder(80);
                 GetWindowText(window, title, title.Capacity);
-                if (title.ToString() is not ("High Templar: Psionic Speech")) return true;
+                if (title.ToString() is not ("High Templar: Psionic Storm")) return true;
                 toolbar = window;
                 return false;
             }, 0);
@@ -73,7 +73,7 @@ static class Program
             }
             Thread.Sleep(100);
         }
-        MessageBox.Show("High Templar: Psionic Speech is already running. Open its tray icon and choose Show toolbar.", "High Templar");
+        MessageBox.Show("High Templar: Psionic Storm is already running. Open its tray icon and choose Show toolbar.", "High Templar");
         return false;
     }
 

@@ -228,7 +228,6 @@
     const was = state.recording;
     state.recording = !!recording;
     document.body.classList.toggle("recording", state.recording);
-    $("recordLabel").textContent = state.recording ? "STOP" : "REC";
     $("recordBtn").classList.toggle("live", state.recording);
     $("miniRecord").classList.toggle("live", state.recording);
     if (was !== state.recording) renderModes();

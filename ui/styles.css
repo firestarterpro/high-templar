@@ -303,7 +303,7 @@ h1 span { color: var(--fire); text-shadow: 0 0 26px rgba(255, 106, 0, .55); }
 }
 .flame-tag b { color: #ffcf8a; font-weight: 400; }
 
-.hero-side { display: flex; align-items: center; gap: 7px; }
+.hero-side { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; }
 .icon-btn {
   width: 38px;
   height: 38px;
@@ -323,8 +323,8 @@ h1 span { color: var(--fire); text-shadow: 0 0 26px rgba(255, 106, 0, .55); }
 .record {
   position: relative;
   width: 94px;
-  height: 94px;
-  padding: 6px 0 7px;
+  height: 116px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -341,7 +341,7 @@ h1 span { color: var(--fire); text-shadow: 0 0 26px rgba(255, 106, 0, .55); }
 .record:hover .record-emblem { filter: drop-shadow(0 0 14px rgba(255, 140, 40, .85)); }
 .record:active { transform: translateY(1px) scale(.99); }
 .record:disabled { opacity: .6; }
-.record-emblem { width: 74px; height: 74px; object-fit: contain; filter: drop-shadow(0 0 10px rgba(255, 120, 0, .6)); }
+.record-emblem { width: 100px; height: 100px; object-fit: contain; filter: drop-shadow(0 0 10px rgba(255, 120, 0, .6)); }
 .record span {
   font: 400 11px/1 var(--display);
   letter-spacing: .26em;
@@ -1008,8 +1008,8 @@ body[data-view="compact"] .hero { flex: 1; min-height: 0; }
 body[data-view="compact"] .flame-field { height: 100%; min-height: 62px; }
 body[data-view="compact"] .compact-only { display: grid; }
 body[data-view="compact"] .icon-btn { width: 32px; height: 32px; }
-body[data-view="compact"] .record { width: 60px; height: 60px; padding: 3px 0 4px; }
-body[data-view="compact"] .record-emblem { width: 44px; height: 44px; }
+body[data-view="compact"] .record { width: 70px; height: 70px; padding: 0; }
+body[data-view="compact"] .record-emblem { width: 58px; height: 58px; }
 body[data-view="compact"] .record span { font-size: 11px; letter-spacing: .2em; padding-left: .2em; }
 body[data-view="compact"] .hero-side { gap: 5px; }
 body[data-view="compact"] .modes { flex: none; }
@@ -1049,8 +1049,8 @@ body[data-view="transcript"] .flame-field { height: 58px; min-height: 58px; }
 body[data-view="transcript"] .transcript { flex: 1 1 auto; min-height: 0; }
 body[data-view="transcript"] .terminal { flex: 1; min-height: 0; }
 body[data-view="transcript"] #transcript { height: 100%; max-height: none; field-sizing: fixed; overflow-y: auto; }
-body[data-view="transcript"] .record { width: 64px; height: 64px; }
-body[data-view="transcript"] .record-emblem { width: 46px; height: 46px; }
+body[data-view="transcript"] .record { width: 72px; height: 72px; }
+body[data-view="transcript"] .record-emblem { width: 54px; height: 54px; }
 body[data-view="transcript"] .record span { font-size: 11px; }
 body[data-view="transcript"] #transcript { font-size: 17px; }
 

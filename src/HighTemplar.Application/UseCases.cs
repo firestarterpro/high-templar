@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace HighTemplar.Application;
 
 /// <summary>Tap / hands-free: first call starts, second call stops.</summary>
-public sealed class StartStopUseCase(DictationCoordinator coordinator, IDictationSettings settings)
+public sealed class StartStopUseCase(DictationCoordinator coordinator)
 {
     public async Task<Outcome> ToggleAsync(RecordingStyle style = RecordingStyle.Tap, CancellationToken ct = default)
     {

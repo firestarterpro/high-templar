@@ -12,7 +12,10 @@ public static class ControlHeuristics
     /// Combines the Win32 password-style check with UI Automation evidence. Win32 alone cannot see a password box in a browser, an
     /// Electron app, a WinUI window or a custom-drawn toolkit, so when UI Automation could not answer for one of those the destination
     /// is "unverified", which the insertion planner treats as copy-only. Only classes known to be classic Win32 hosts (their password
-    /// boxes ARE detected by style) keep the benefit of the doubt. A web-like window whose focused element is a generic container
+    /// boxes ARE detected by style) keep the benefit of the doubt. KNOWN LIMITATIONS (deliberately unchanged, see the repair notes): the
+    /// classic-host exemption is per process profile, not per focused control, so a WebView2 or modern sign-in box hosted inside such a
+    /// process is not detected when UIA gives no answer; and a capture made while High Templar itself is in front never reads UIA
+    /// (uiaApplicable is false), so it is neither protected nor unverified. A web-like window whose focused element is a generic container
     /// (Pane, Group, ...) is unverified too: the real edit control is not exposed yet, so "IsPassword = false" says nothing.
     /// </summary>
     public static (bool Protected, bool Unverified) ResolveProtection(TargetClass cls, bool win32Password, bool hasFocusedControl, UiaEvidence? uia, bool uiaApplicable)

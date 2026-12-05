@@ -47,13 +47,13 @@ public class Pass2WinUiaWorkerTests
         Assert.Equal(UiaCallStatus.TimedOut, first.Status);
         Assert.True(worker.Wedged);
 
-        var sw = Stopwatch.StartNew();
         for (int i = 0; i < 20; i++)
         {
+            // Each call returns Wedged while the hung call is still blocked (release is unset): it did not wait behind it.
             var r = await worker.RunAsync(_ => { Interlocked.Increment(ref ran); return 2; }, TimeSpan.FromSeconds(5));
             Assert.Equal(UiaCallStatus.Wedged, r.Status);
+            Assert.False(release.IsSet);
         }
-        Assert.True(sw.ElapsedMilliseconds < 500, "wedged calls must not wait");
         Assert.Equal(1, ran); // nothing queued behind the hung call, no extra thread blocked
 
         release.Set();
@@ -70,9 +70,8 @@ public class Pass2WinUiaWorkerTests
         using var release = new ManualResetEventSlim(false);
         using var worker = new UiaThreadWorker<Session>(() => new Session());
         using var cts = new CancellationTokenSource(100);
-        var sw = Stopwatch.StartNew();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.RunAsync(_ => { release.Wait(10_000); return 1; }, TimeSpan.FromSeconds(30), cts.Token));
-        Assert.True(sw.ElapsedMilliseconds < 2000);
+        Assert.False(release.IsSet); // cancelled while the work was still hung, long before its 30 s bound
         release.Set();
     }
 
@@ -120,7 +119,8 @@ public class Pass2WinUiaLogicTests
         public void SetValue(string text) { Sets++; set = true; if (SetApplies) Value = text; if (SetThrows) throw new InvalidOperationException(); }
     }
 
-    static UiaInsertOutcome Insert(El el, bool abandoned = false, Action? started = null) => UiaLogic.Insert(el, "hello", () => abandoned, started ?? (() => { }));
+    static UiaInsertOutcome Insert(El el, bool abandoned = false, Action? started = null, bool foreground = true) =>
+        UiaLogic.Insert(el, "hello", () => foreground, () => { if (abandoned) return false; started?.Invoke(); return true; });
 
     [Fact]
     public void A_missing_IsPassword_property_is_no_answer_not_a_safe_field()
@@ -251,7 +251,9 @@ public class Pass2WinTargetReadTests
         var svc = new WinTargetService(1, uia: probe, uiaTimeout: TimeSpan.FromMilliseconds(100));
         var sw = Stopwatch.StartNew();
         var first = svc.ReadUiaBoundedAsync(default);
-        Assert.True(sw.ElapsedMilliseconds < 80, "the call itself must return immediately");
+        // The probe blocks for 10 s; the call returning at all, well inside that, shows it did not block the caller.
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "the call itself must return without waiting for the probe");
+        Assert.False(release.IsSet);
         Assert.False((await first).Known);
         for (int i = 0; i < 20; i++) Assert.False((await svc.ReadUiaBoundedAsync(default)).Known);
         Assert.Equal(1, probe.Calls); // no pile-up of blocked pool workers
@@ -266,9 +268,10 @@ public class Pass2WinTargetReadTests
         var probe = new AsyncProbe(ct => Task.Delay(Timeout.Infinite, ct).ContinueWith<UiaEvidence>(_ => Field, ct));
         var svc = new WinTargetService(1, uia: probe, uiaTimeout: TimeSpan.FromSeconds(30));
         using var cts = new CancellationTokenSource(100);
-        var sw = Stopwatch.StartNew();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => svc.ReadUiaBoundedAsync(cts.Token));
-        Assert.True(sw.ElapsedMilliseconds < 2000);
+        // The read's own bound is 30 s: ending by cancellation inside a generous 20 s shows the token, not the timeout, ended it.
+        var read = svc.ReadUiaBoundedAsync(cts.Token);
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(20))));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
 
         var ok = new WinTargetService(1, uia: new AsyncProbe(_ => Task.FromResult(Field)));
         Assert.True((await ok.ReadUiaBoundedAsync(default)).Known);

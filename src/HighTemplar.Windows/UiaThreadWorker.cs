@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace HighTemplar.Windows;
 
 public enum UiaCallStatus
@@ -26,6 +28,7 @@ public sealed class UiaThreadWorker<TSession> : IDisposable where TSession : cla
 {
     readonly Func<TSession> factory;
     readonly string name;
+    readonly Func<TimeSpan> elapsedSince0;
     readonly object sync = new();
     readonly SemaphoreSlim slot = new(1, 1);
     Action<Func<TSession>>? job;
@@ -34,10 +37,14 @@ public sealed class UiaThreadWorker<TSession> : IDisposable where TSession : cla
     bool wedged;
     long inFlightId, nextId;
 
-    public UiaThreadWorker(Func<TSession> factory, string name = "HighTemplar.Uia")
+    public UiaThreadWorker(Func<TSession> factory, string name = "HighTemplar.Uia") : this(factory, name, null) { }
+
+    /// <param name="clock">Monotonic time source, replaceable in tests so the shared deadline can be driven without waiting.</param>
+    internal UiaThreadWorker(Func<TSession> factory, string name, Func<TimeSpan>? clock)
     {
         this.factory = factory;
         this.name = name;
+        elapsedSince0 = clock ?? (() => TimeSpan.FromTicks(Stopwatch.GetTimestamp() * TimeSpan.TicksPerSecond / Stopwatch.Frequency));
     }
 
     /// <summary>True while a call that timed out has not yet returned.</summary>
@@ -46,8 +53,13 @@ public sealed class UiaThreadWorker<TSession> : IDisposable where TSession : cla
     /// <summary>Id of the managed worker thread once started (tests use it to assert the work did not run on the caller).</summary>
     public int? WorkerThreadId { get { lock (sync) return thread?.ManagedThreadId; } }
 
+    /// <summary>
+    /// <paramref name="timeout"/> is ONE deadline for the whole request: waiting for the slot and running the work share it, so a call
+    /// never takes about twice the bound. A request that got the slot with no time left is not started at all.
+    /// </summary>
     public async Task<UiaCallResult<T>> RunAsync<T>(Func<TSession, T> work, TimeSpan timeout, CancellationToken ct = default)
     {
+        var started = elapsedSince0();
         lock (sync)
         {
             if (disposed) return new(UiaCallStatus.Disposed, default);
@@ -55,6 +67,8 @@ public sealed class UiaThreadWorker<TSession> : IDisposable where TSession : cla
         }
         // The slot is held until the worker has finished the work, not until the caller gives up, so a hung call keeps it.
         if (!await slot.WaitAsync(timeout, ct).ConfigureAwait(false)) return new(UiaCallStatus.TimedOut, default);
+        var remaining = timeout - (elapsedSince0() - started);
+        if (remaining <= TimeSpan.Zero) { slot.Release(); return new(UiaCallStatus.TimedOut, default); } // the wait used the whole bound: never start late work
 
         var done = new TaskCompletionSource<UiaCallResult<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
@@ -79,7 +93,7 @@ public sealed class UiaThreadWorker<TSession> : IDisposable where TSession : cla
 
         try
         {
-            var finished = await Task.WhenAny(done.Task, Task.Delay(timeout, ct)).ConfigureAwait(false);
+            var finished = await Task.WhenAny(done.Task, Task.Delay(remaining, ct)).ConfigureAwait(false);
             if (finished == done.Task) return await done.Task.ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }

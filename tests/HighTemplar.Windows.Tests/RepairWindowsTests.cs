@@ -87,7 +87,7 @@ public class InsertionServiceRepairTests
     public async Task Concurrent_insertions_are_serialized_so_clipboard_and_keystrokes_never_interleave()
     {
         var uia = new SlowInserter();
-        var svc = new WinInsertionService(new Targets(c => c), new ClipboardAccess(), Profiles, uia);
+        var svc = new WinInsertionService(new Targets(c => c), new ClipboardAccess(), Profiles, uia, new InsertionSeams { Foreground = () => 5 });
         var requests = Enumerable.Range(0, 4).Select(i => Task.Run(() =>
             svc.InsertAsync(new(Target(), "synthetic " + i, ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default))).ToArray();
         var results = await Task.WhenAll(requests);

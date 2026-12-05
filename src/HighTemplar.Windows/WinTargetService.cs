@@ -118,7 +118,7 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
     /// Focused control of the foreground thread. Detects classic Win32 password edits (ES_PASSWORD). Browser and UWP password fields
     /// need UI Automation (IsPassword) and are NOT detected yet.
     /// </summary>
-    static (string Key, bool Password) FocusedControl(nint top)
+    internal static (string Key, bool Password) FocusedControl(nint top)
     {
         uint tid = Native.GetWindowThreadProcessId(top, out _);
         var gti = new Native.GuiThreadInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<Native.GuiThreadInfo>() };

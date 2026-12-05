@@ -162,7 +162,7 @@ public class UiaInsertionTests
     public async Task A_confirmed_uia_write_is_the_only_confirmed_insertion_and_skips_the_clipboard()
     {
         var u = new Inserter(UiaInsertOutcome.Confirmed);
-        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u, new InsertionSeams { Foreground = () => 5 });
         var r = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default);
         Assert.Equal(InsertionOutcome.Confirmed, r.Outcome);
         Assert.Equal(InsertionStrategy.UiaValue, r.Strategy);
@@ -184,7 +184,7 @@ public class UiaInsertionTests
     public async Task Preserve_previous_policy_skips_clipboard_on_confirmed_uia_and_never_restores_on_unconfirmed_paste()
     {
         var u = new Inserter(UiaInsertOutcome.Confirmed);
-        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u, new InsertionSeams { Foreground = () => 5 });
         var confirmed = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.PreservePreviousText, Guid.NewGuid()), default);
         Assert.Equal(InsertionOutcome.Confirmed, confirmed.Outcome);
         Assert.Equal(ReasonCode.None, confirmed.ClipboardReason);

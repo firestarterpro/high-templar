@@ -7,13 +7,20 @@ internal sealed class InsertionSeams
 {
     public Func<int, bool> KeyDown { get; init; } = vk => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
     public Func<nint> Foreground { get; init; } = Native.GetForegroundWindow;
-    public Func<PasteChord, bool> SendChord { get; init; } = KeyboardGuard.SendChord;
+    public Func<PasteChord, bool> SendChord { get; init; } = chord => KeyboardGuard.SendChord(chord);
+    /// <summary>Cheap Win32 read of the focused control of a top-level window (no UI Automation, no cross-process wait): its key and whether it is an ES_PASSWORD edit.</summary>
+    public Func<nint, (string Key, bool Password)> FocusedControl { get; init; } = WinTargetService.FocusedControl;
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
     /// <summary>How long to wait for physically held Alt/Shift/Win (and Ctrl when the chord has none) to be released before pasting.</summary>
     public TimeSpan ModifierWait { get; init; } = TimeSpan.FromMilliseconds(400);
     public TimeSpan ModifierPoll { get; init; } = TimeSpan.FromMilliseconds(10);
-    /// <summary>A UI Automation write that has not returned by now is abandoned (the field may or may not hold the text).</summary>
-    public TimeSpan UiaTimeout { get; init; } = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// Safety net around an inserter that does not bound itself. It must stay longer than the inserter's own single bound
+    /// (<c>FlaUiaProbe.InsertTimeout</c>, 2 s for slot wait and run together) so the inserter's own, precise answer arrives first.
+    /// </summary>
+    public TimeSpan UiaTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    /// <summary>After the outer bound fires the request is cancelled; this is how long to wait for the inserter to say whether it had written.</summary>
+    public TimeSpan UiaCancelGrace { get; init; } = TimeSpan.FromMilliseconds(500);
 }
 
 /// <summary>Pure keyboard-state helpers for the paste chord.</summary>
@@ -36,10 +43,14 @@ internal static class KeyboardGuard
 
     public static string ChordName(PasteChord chord) => chord switch { PasteChord.CtrlShiftV => "Ctrl+Shift+V", PasteChord.ShiftInsert => "Shift+Insert", _ => "Ctrl+V" };
 
-    /// <summary>Key events for the chord: modifiers down, key down, key up, modifiers up (reverse). Insert is an extended key, otherwise it can be read as Numpad0.</summary>
-    public static Native.Input[] BuildInputs(PasteChord chord)
+    /// <summary>
+    /// Key events for the chord: modifiers down, key down, key up, modifiers up (reverse). A modifier the user is already physically
+    /// holding (<paramref name="keyDown"/>) gets neither a down nor an up event: only the missing keys are sent, so the user's key is
+    /// never released under their finger. Insert is an extended key, otherwise it can be read as Numpad0.
+    /// </summary>
+    public static Native.Input[] BuildInputs(PasteChord chord, Func<int, bool>? keyDown = null)
     {
-        var mods = ChordModifiers(chord);
+        var mods = ChordModifiers(chord).Where(m => keyDown is null || !keyDown(m)).ToArray();
         ushort key = chord == PasteChord.ShiftInsert ? Native.VkInsert : Native.VkV;
         uint ext = chord == PasteChord.ShiftInsert ? Native.KeyExtended : 0;
         var seq = new List<Native.Input>();
@@ -49,12 +60,34 @@ internal static class KeyboardGuard
         return seq.ToArray();
     }
 
-    /// <summary>Sends the chord and returns false when Windows did not accept every key event (SendInput returns the count injected).</summary>
-    public static bool SendChord(PasteChord chord)
+    /// <summary>
+    /// The key-up events that undo what a partially accepted injection left pressed (<paramref name="accepted"/> events went in).
+    /// Only keys that this sequence itself pressed and did not release are included, never a key the user holds.
+    /// </summary>
+    public static Native.Input[] Rollback(Native.Input[] seq, int accepted)
     {
-        var seq = BuildInputs(chord);
-        uint sent = Native.SendInput((uint)seq.Length, seq, System.Runtime.InteropServices.Marshal.SizeOf<Native.Input>());
-        return sent == seq.Length;
+        var pressed = new List<(ushort Vk, uint Ext)>();
+        for (int i = 0; i < Math.Min(accepted, seq.Length); i++)
+        {
+            var ki = seq[i].Ki;
+            if ((ki.Flags & Native.KeyUp) == 0) pressed.Add((ki.Vk, ki.Flags & Native.KeyExtended));
+            else pressed.Remove(pressed.LastOrDefault(p => p.Vk == ki.Vk));
+        }
+        pressed.Reverse();
+        return pressed.Select(p => Key(p.Vk, p.Ext | Native.KeyUp)).ToArray();
+    }
+
+    /// <summary>Sends the chord and returns false when Windows did not accept every key event (SendInput returns the count injected); a partial injection is undone.</summary>
+    public static bool SendChord(PasteChord chord, Func<int, bool>? keyDown = null)
+    {
+        keyDown ??= vk => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
+        var seq = BuildInputs(chord, keyDown);
+        int size = System.Runtime.InteropServices.Marshal.SizeOf<Native.Input>();
+        uint sent = Native.SendInput((uint)seq.Length, seq, size);
+        if (sent == seq.Length) return true;
+        var undo = Rollback(seq, (int)sent);
+        if (undo.Length > 0) Native.SendInput((uint)undo.Length, undo, size); // never leave Ctrl or Shift stuck down
+        return false;
     }
 
     static Native.Input Key(ushort vk, uint flags) => new() { Type = Native.InputKeyboard, Ki = new() { Vk = vk, Flags = flags } };
@@ -114,8 +147,13 @@ public sealed class WinInsertionService : IInsertionService
 
         if (plan.Strategy == InsertionStrategy.UiaValue && uia is not null)
         {
+            // UIA writes into the system-wide focused element at the moment the worker runs: the foreground window must still be the
+            // destination now, and the inserter checks it again right before its write.
+            Func<bool> stillTarget = () => seams.Foreground() == (nint)current.WindowHandle;
+            if (!stillTarget())
+                return await HeldAsync(request.Text, ReasonCode.TargetWindowChanged, TargetEvaluator.Explain(ReasonCode.TargetWindowChanged) + " Nothing was written.", ct);
             bool nonTextBefore = clipboard.HasNonTextContent();
-            var written = await TryUiaAsync(request.Text, ct);
+            var written = await TryUiaAsync(request.Text, stillTarget, ct);
             if (written == UiaInsertOutcome.Confirmed)
                 return new(InsertionOutcome.Confirmed, ReasonCode.None, InsertionStrategy.UiaValue, Message: "Written through UI Automation and read back.");
             if (written == UiaInsertOutcome.WrittenUnverified)
@@ -150,6 +188,15 @@ public sealed class WinInsertionService : IInsertionService
         if (seams.Foreground() != (nint)current.WindowHandle)
             return new(InsertionOutcome.Held, ReasonCode.TargetWindowChanged, InsertionStrategy.CopyOnly,
                 Message: TargetEvaluator.Explain(ReasonCode.TargetWindowChanged) + " Nothing was pasted. The text is on the clipboard.");
+        // Control-level re-check, still without UI Automation (a cross-process wait has no place directly before keystrokes): focus can
+        // move to another control of the same window, for example to a password box of a classic dialog, while the clipboard and modifier waits ran.
+        var (controlKey, controlIsPassword) = seams.FocusedControl((nint)current.WindowHandle);
+        if (controlIsPassword)
+            return new(InsertionOutcome.Refused, ReasonCode.TargetProtectedField, InsertionStrategy.None,
+                Message: TargetEvaluator.Explain(ReasonCode.TargetProtectedField) + " Focus moved to a password field after the text was copied, so it is still on the clipboard: clear it if it is sensitive.");
+        if (current.ControlKey.Length > 0 && controlKey.Length > 0 && controlKey != current.ControlKey)
+            return new(InsertionOutcome.Held, ReasonCode.TargetControlChanged, InsertionStrategy.CopyOnly,
+                Message: TargetEvaluator.Explain(ReasonCode.TargetControlChanged) + " Nothing was pasted. The text is on the clipboard.");
 
         if (!seams.SendChord(plan.Chord))
             return new(InsertionOutcome.CopiedOnly, ReasonCode.InsertionFailed, plan.Strategy,
@@ -193,19 +240,38 @@ public sealed class WinInsertionService : IInsertionService
         return held;
     }
 
-    /// <summary>A cross-process UIA write can hang inside the target's provider; it must not hold the process-wide gate forever.</summary>
-    async Task<UiaInsertOutcome> TryUiaAsync(string text, CancellationToken ct)
+    /// <summary>
+    /// A cross-process UIA write can hang inside the target's provider; it must not hold the process-wide gate forever. The inserter
+    /// bounds itself first (one deadline); this outer bound is the safety net. When it fires the request is cancelled, so an inserter
+    /// that has not written yet never will, and the inserter's own answer is used when it arrives within a short grace.
+    /// A synchronous-only inserter cannot be cancelled: after the outer bound its outcome is unknown (WrittenUnverified).
+    /// </summary>
+    async Task<UiaInsertOutcome> TryUiaAsync(string text, Func<bool> stillTarget, CancellationToken ct)
     {
-        Task<UiaInsertOutcome> call = uia is IUiaInserterAsync a ? a.TryInsertIntoEmptyFieldAsync(text, ct) : Task.Run(() => uia!.TryInsertIntoEmptyField(text));
+        using var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<UiaInsertOutcome> call = uia is IUiaInserterAsync a
+            ? a.TryInsertIntoEmptyFieldAsync(text, stillTarget, callCts.Token)
+            : Task.Run(() => uia!.TryInsertIntoEmptyField(text));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var finished = await Task.WhenAny(call, Task.Delay(seams.UiaTimeout, stop.Token));
-        if (finished == call)
-        {
-            stop.Cancel();
-            try { return await call; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; } catch (Exception) { return UiaInsertOutcome.Failed; }
-        }
+        if (finished == call) { stop.Cancel(); return await Settled(call, ct); }
         ct.ThrowIfCancellationRequested();
+        callCts.Cancel();
+        using var graceStop = new CancellationTokenSource();
+        var graced = await Task.WhenAny(call, Task.Delay(seams.UiaCancelGrace, graceStop.Token));
+        if (graced == call) { graceStop.Cancel(); return await Settled(call, ct); }
         _ = call.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        return UiaInsertOutcome.WrittenUnverified; // abandoned mid-write: the field may hold the text, so never paste it again
+        return UiaInsertOutcome.WrittenUnverified; // never answered: the field may hold the text, so never paste it again
+    }
+
+    static async Task<UiaInsertOutcome> Settled(Task<UiaInsertOutcome> call, CancellationToken ct)
+    {
+        UiaInsertOutcome outcome;
+        try { outcome = await call; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return UiaInsertOutcome.Failed; } // contract: an inserter that throws did not write
+        // Cancelled by the caller before anything was written: honour the cancellation instead of pasting.
+        if (outcome != UiaInsertOutcome.WrittenUnverified && outcome != UiaInsertOutcome.Confirmed) ct.ThrowIfCancellationRequested();
+        return outcome;
     }
 }

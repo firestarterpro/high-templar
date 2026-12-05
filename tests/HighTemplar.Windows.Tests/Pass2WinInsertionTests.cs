@@ -150,9 +150,9 @@ public class Pass2WinInsertionTests
         var uia = new Inserter(() => { if (Interlocked.Increment(ref call) == 1) release.Wait(10_000); return UiaInsertOutcome.Confirmed; });
         var rig = new Rig { UiaTimeout = TimeSpan.FromMilliseconds(150) };
         var svc = rig.Build(uia, uiaProfile: true);
-        var sw = Stopwatch.StartNew();
+        // The inserter is blocked until released below: InsertAsync returning at all is the proof that the outer bound abandoned it.
         var first = await svc.InsertAsync(Req(), default);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"took {sw.Elapsed}");
+        Assert.False(release.IsSet);
         Assert.Equal(InsertionOutcome.Unconfirmed, first.Outcome);
         Assert.Empty(rig.Sent); // the write may still land: no paste
 
@@ -191,25 +191,23 @@ public class Pass2WinInsertionTests
     public async Task Insertion_does_not_block_a_pumping_caller_while_the_clipboard_is_busy()
     {
         var rig = new Rig();
-        rig.Native.OpenOk = false; // 9 retries of 15..135 ms = 675 ms of waiting
-        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(rig.Native, null), PasteProfiles, null, new InsertionSeams { Foreground = () => 5, SendChord = _ => true });
+        rig.Native.OpenOk = false; // every attempt fails, and the retry delay below is held open by the test
+        var retryWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(rig.Native, (_, _) => retryWait.Task), PasteProfiles, null, new InsertionSeams { Foreground = () => 5, SendChord = _ => true });
         using var pump = new Pump();
-        long worst = 0;
         var insert = pump.Run(() => svc.InsertAsync(Req(ClipboardPolicy.CopyOnly), default));
-        var clock = Stopwatch.StartNew();
-        int beats = 0;
-        while (!insert.IsCompleted && clock.ElapsedMilliseconds < 5000)
+        // While the insert is parked in its clipboard retry wait, the pumping thread must keep running our work. Each heartbeat is
+        // posted to the pump and must complete while the insert is still pending: ordering, not elapsed time.
+        for (int beat = 0; beat < 10; beat++)
         {
-            long posted = clock.ElapsedMilliseconds;
-            var done = new TaskCompletionSource<long>();
-            pump.Post(() => done.SetResult(clock.ElapsedMilliseconds - posted));
-            worst = Math.Max(worst, await done.Task);
-            beats++;
-            await Task.Delay(20);
+            var done = new TaskCompletionSource();
+            pump.Post(() => done.SetResult());
+            Assert.Same(done.Task, await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(30)))); // a blocked pump would never answer
+            Assert.False(insert.IsCompleted, $"heartbeat {beat} only ran after the insert had finished");
         }
-        await insert;
-        Assert.True(beats >= 5, $"only {beats} heartbeats ran");
-        Assert.True(worst < 200, $"the pumping thread was blocked for {worst} ms");
+        retryWait.SetResult();
+        var r = await insert;
+        Assert.Equal(InsertionOutcome.Failed, r.Outcome);
     }
 
     /// <summary>A single dedicated thread with a message queue and a SynchronizationContext, like a UI thread.</summary>

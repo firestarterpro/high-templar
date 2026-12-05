@@ -88,7 +88,11 @@ public sealed class HoldToTalkController : IDisposable
     }
 }
 
-/// <summary>Turns the stored shortcut text ("F9", "Pause", "A") into a virtual-key code.</summary>
+/// <summary>
+/// Turns the stored shortcut text ("F9", "Pause", "A") into a virtual-key code. KNOWN LIMITATION (not changed here): a single letter, a
+/// digit or "Space" is accepted, and the watcher does not swallow the key, so with such a key every ordinary keystroke of it in any app
+/// (a password field included) starts a recording. Restricting hold keys to non-typing keys is a product decision for Settings.
+/// </summary>
 public static class KeyNames
 {
     public static bool TryParse(string? text, out int vk)
@@ -103,7 +107,7 @@ public static class KeyNames
             "pause" => 0x13, "scrolllock" => 0x91, "insert" => 0x2D, "home" => 0x24, "end" => 0x23, "pageup" => 0x21, "pagedown" => 0x22,
             "space" => 0x20, "capslock" => 0x14, _ => 0
         };
-        if (HoldKeyWatcher.IsModifierKey(vk)) { vk = 0; return false; } // a modifier alone can never be a hold key: the watcher ignores any press made with one held
+        // Modifier names ("Ctrl", "Win", ...) are not in the table above, so they parse to 0 and are rejected here: no key in the table is a modifier.
         return vk != 0;
     }
 }

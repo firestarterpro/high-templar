@@ -107,6 +107,9 @@ public sealed class TrayIcon : IDisposable
 
     internal bool ThreadAlive => thread.IsAlive;
 
+    /// <summary>True while the window procedure still routes messages of this window handle to an instance. For tests.</summary>
+    internal static bool IsRegistered(nint hwnd) => Instances.ContainsKey(hwnd);
+
     /// <summary>RegisterClassEx failing because our own earlier registration exists is not a failure.</summary>
     internal static bool RegistrationSucceeded(ushort atom, int lastError) => atom != 0 || lastError == ErrorClassAlreadyExists;
 
@@ -185,11 +188,19 @@ public sealed class TrayIcon : IDisposable
             if (msg == WmTimer && w == RetryTimerId) { TryAdd(); return 0; }
             if (msg == WmDestroy)
             {
-                KillTimer(h, RetryTimerId);
-                var del = Data(0);
-                notify(NimDelete, ref del);
-                Instances.TryRemove(h, out _);
-                PostQuitMessage(0);
+                // Removing the icon can throw (a faulting shell call or injected NotifyFn); the registry entry and the message loop must
+                // still be released, or the thread never ends and Dispose waits its full bound on every call.
+                try
+                {
+                    KillTimer(h, RetryTimerId);
+                    var del = Data(0);
+                    notify(NimDelete, ref del);
+                }
+                finally
+                {
+                    Instances.TryRemove(h, out _);
+                    PostQuitMessage(0);
+                }
                 return 0;
             }
         }

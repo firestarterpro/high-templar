@@ -8,7 +8,10 @@ public interface IUiaFocusedElement
     string ControlType { get; }
     bool ValuePatternSupported { get; }
     bool TryGetReadOnly(out bool readOnly);
-    /// <summary>Current value; null when empty or not provided. Throws when the provider fails.</summary>
+    /// <summary>
+    /// Current value; null or empty when the field is empty. MUST throw when the value cannot be read (property unsupported, provider
+    /// failure): an unreadable value is "unknown", never "empty", because the caller refuses to overwrite existing text.
+    /// </summary>
     string? ReadValue();
     void SetValue(string text);
 }
@@ -36,10 +39,20 @@ public static class UiaLogic
     public static readonly UiaEvidence Unknown = new(false, false, false, "");
 
     /// <summary>
-    /// Empty-field value write. <paramref name="abandoned"/> is checked right before the write so a request the caller already gave up
-    /// on never lands late; <paramref name="onWriteStarted"/> tells the caller the outcome of a timeout is ambiguous from that point.
+    /// For adapters over a library whose "value or default" accessor hides failures: <paramref name="readable"/> false means the
+    /// property could not be read, which is unknown and must surface as an exception (see <see cref="IUiaFocusedElement.ReadValue"/>).
+    /// A readable null is an empty field.
     /// </summary>
-    public static UiaInsertOutcome Insert(IUiaFocusedElement? el, string text, Func<bool> abandoned, Action onWriteStarted)
+    public static string? ValueOrThrow(bool readable, string? value) =>
+        readable ? value : throw new InvalidOperationException("The UI Automation value could not be read.");
+
+    /// <summary>
+    /// Empty-field value write. <paramref name="targetStillForeground"/> is asked right before the write (a field that belongs to
+    /// another window by now is never written; a throwing check counts as a failure before any write). <paramref name="tryBeginWrite"/>
+    /// is the atomic hand-over with the caller (see <see cref="UiaWriteGate"/>): false means the caller already gave up, so nothing
+    /// is written; true means the write is issued and a timeout from now on is ambiguous.
+    /// </summary>
+    public static UiaInsertOutcome Insert(IUiaFocusedElement? el, string text, Func<bool> targetStillForeground, Func<bool> tryBeginWrite)
     {
         if (el is null) return UiaInsertOutcome.NotApplicable;
         try
@@ -47,12 +60,11 @@ public static class UiaLogic
             if (!el.TryGetIsPassword(out bool password) || password) return UiaInsertOutcome.NotApplicable; // unknown is treated like protected
             if (!el.ValuePatternSupported) return UiaInsertOutcome.NotApplicable;
             if (!el.TryGetReadOnly(out bool readOnly) || readOnly) return UiaInsertOutcome.NotApplicable;
-            if (!string.IsNullOrEmpty(el.ReadValue())) return UiaInsertOutcome.NotApplicable; // never overwrite existing text
+            if (!string.IsNullOrEmpty(el.ReadValue())) return UiaInsertOutcome.NotApplicable; // never overwrite existing text; an unreadable value throws
+            if (!targetStillForeground()) return UiaInsertOutcome.NotApplicable; // focus moved to another window while we were reading
         }
         catch (Exception) { return UiaInsertOutcome.Failed; } // nothing was written
-        if (abandoned()) return UiaInsertOutcome.NotApplicable;
-
-        onWriteStarted();
+        if (!tryBeginWrite()) return UiaInsertOutcome.NotApplicable;
         try { el.SetValue(text); }
         catch (Exception)
         {

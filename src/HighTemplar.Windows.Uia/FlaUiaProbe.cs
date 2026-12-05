@@ -43,28 +43,15 @@ public sealed class FlaUiaProbe : IUiaProbe, IUiaProbeAsync, IUiaInserter, IUiaI
 
     public UiaEvidence ReadFocused() => ReadFocusedAsync(CancellationToken.None).GetAwaiter().GetResult();
 
-    public async Task<UiaInsertOutcome> TryInsertIntoEmptyFieldAsync(string text, CancellationToken ct)
-    {
-        var abandoned = false;
-        var writeStarted = false;
-        var r = await worker.RunAsync(a =>
-        {
-            AutomationElement? el = a.FocusedElement();
-            return UiaLogic.Insert(el is null ? null : new FlaElement(el), text, () => Volatile.Read(ref abandoned), () => Volatile.Write(ref writeStarted, true));
-        }, InsertTimeout, ct).ConfigureAwait(false);
+    /// <summary>
+    /// One bounded request (<see cref="InsertTimeout"/> covers the slot wait and the run together). The abandon/duplicate-paste rules
+    /// live in <see cref="UiaInsertRunner"/> so they can be tested without UIA3.
+    /// </summary>
+    public Task<UiaInsertOutcome> TryInsertIntoEmptyFieldAsync(string text, Func<bool> targetStillForeground, CancellationToken ct) =>
+        UiaInsertRunner.RunAsync(worker, a => a.FocusedElement() is { } el ? new FlaElement(el) : null, text, targetStillForeground, InsertTimeout, ct);
 
-        switch (r.Status)
-        {
-            case UiaCallStatus.Completed: return r.Value;
-            case UiaCallStatus.TimedOut:
-                Volatile.Write(ref abandoned, true); // if the worker has not reached the write yet, it never will
-                // Once the write was issued the field may hold the text, so the caller must not paste it again.
-                return Volatile.Read(ref writeStarted) ? UiaInsertOutcome.WrittenUnverified : UiaInsertOutcome.Failed;
-            default: return UiaInsertOutcome.Failed; // wedged, faulted before the write, or disposed: nothing was written
-        }
-    }
-
-    public UiaInsertOutcome TryInsertIntoEmptyField(string text) => TryInsertIntoEmptyFieldAsync(text, CancellationToken.None).GetAwaiter().GetResult();
+    public UiaInsertOutcome TryInsertIntoEmptyField(string text) =>
+        TryInsertIntoEmptyFieldAsync(text, static () => true, CancellationToken.None).GetAwaiter().GetResult();
 
     public void Dispose() => worker.Dispose();
 
@@ -74,7 +61,8 @@ public sealed class FlaUiaProbe : IUiaProbe, IUiaProbeAsync, IUiaInserter, IUiaI
         public string ControlType => el.Properties.ControlType.ValueOrDefault.ToString();
         public bool ValuePatternSupported => el.Patterns.Value.IsSupported;
         public bool TryGetReadOnly(out bool readOnly) => el.Patterns.Value.Pattern.IsReadOnly.TryGetValue(out readOnly);
-        public string? ReadValue() => el.Patterns.Value.Pattern.Value.ValueOrDefault;
+        // ValueOrDefault would turn an unreadable value into null, which the caller reads as "empty" and then overwrites the user's text.
+        public string? ReadValue() => UiaLogic.ValueOrThrow(el.Patterns.Value.Pattern.Value.TryGetValue(out string? v), v);
         public void SetValue(string text) => el.Patterns.Value.Pattern.SetValue(text);
     }
 }

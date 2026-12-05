@@ -10,9 +10,30 @@ public class Pass2WinHoldKeyTests
     sealed class Keys
     {
         readonly HashSet<int> down = [];
+        int samples;
         public void Down(params int[] k) { lock (down) foreach (var x in k) down.Add(x); }
         public void Up(params int[] k) { lock (down) foreach (var x in k) down.Remove(x); }
-        public bool IsDown(int vk) { lock (down) return down.Contains(vk); }
+        public bool IsDown(int vk)
+        {
+            if (vk == F9) Interlocked.Increment(ref samples); // the watcher reads the hold key exactly once per poll tick
+            lock (down) return down.Contains(vk);
+        }
+
+        /// <summary>
+        /// Returns once the watcher has read the hold key three more times: the first read may belong to a tick that started before the
+        /// change, the second is the tick that saw the change, and the third starts only after that tick has been fully processed.
+        /// No sleeping, so a slow runner cannot make a state change invisible.
+        /// </summary>
+        public async Task Settle()
+        {
+            int target = Volatile.Read(ref samples) + 3;
+            var limit = DateTime.UtcNow + TimeSpan.FromSeconds(20); // a cap so a dead watcher fails instead of hanging
+            while (Volatile.Read(ref samples) < target)
+            {
+                Assert.True(DateTime.UtcNow < limit, "the watcher stopped polling");
+                await Task.Delay(1);
+            }
+        }
     }
 
     sealed class Counter
@@ -21,7 +42,14 @@ public class Pass2WinHoldKeyTests
         public Counter(HoldKeyWatcher w) { w.Pressed += () => Interlocked.Increment(ref Pressed); w.Released += () => Interlocked.Increment(ref Released); }
     }
 
-    static Task Tick() => Task.Delay(60);
+    /// <summary>A bare press and release, observed: proves the watcher is polling and reporting before a negative scenario is judged.</summary>
+    static async Task ProveWatcherIsLive(Keys k, Counter c)
+    {
+        k.Down(F9); await k.Settle();
+        Assert.Equal(1, c.Pressed);
+        k.Up(F9); await k.Settle();
+        Assert.Equal((1, 1), (c.Pressed, c.Released));
+    }
 
     [Theory]
     [InlineData(Ctrl)]
@@ -33,12 +61,20 @@ public class Pass2WinHoldKeyTests
         var k = new Keys();
         using var w = new HoldKeyWatcher(F9, k.IsDown, TimeSpan.FromMilliseconds(5));
         var c = new Counter(w);
-        w.Start(); await Tick();
-        k.Down(modifier, F9); await Tick();
-        k.Up(modifier); await Tick(); // releasing the modifier while F9 stays down must not start it either
-        k.Up(F9); await Tick();
-        Assert.Equal(0, c.Pressed);
-        Assert.Equal(0, c.Released);
+        w.Start();
+        await ProveWatcherIsLive(k, c);
+        k.Down(modifier, F9); await k.Settle();
+        k.Up(modifier); await k.Settle(); // releasing the modifier while F9 stays down must not start it either
+        k.Up(F9); await k.Settle();
+        Assert.Equal((1, 1), (c.Pressed, c.Released)); // unchanged since the proof: the modified press raised nothing
+        await ProveWatcherIsLive2(k, c);               // and the watcher is still working afterwards
+    }
+
+    static async Task ProveWatcherIsLive2(Keys k, Counter c)
+    {
+        k.Down(F9); await k.Settle();
+        k.Up(F9); await k.Settle();
+        Assert.Equal((2, 2), (c.Pressed, c.Released));
     }
 
     [Fact]
@@ -47,12 +83,12 @@ public class Pass2WinHoldKeyTests
         var k = new Keys();
         using var w = new HoldKeyWatcher(F9, k.IsDown, TimeSpan.FromMilliseconds(5));
         var c = new Counter(w);
-        w.Start(); await Tick();
-        k.Down(F9); await Tick();
+        w.Start(); await k.Settle();
+        k.Down(F9); await k.Settle();
         Assert.Equal(1, c.Pressed);
-        k.Down(Ctrl); await Tick();
-        k.Up(Ctrl); await Tick();
-        k.Up(F9); await Tick();
+        k.Down(Ctrl); await k.Settle();
+        k.Up(Ctrl); await k.Settle();
+        k.Up(F9); await k.Settle();
         Assert.Equal(1, c.Pressed);
         Assert.Equal(1, c.Released);
     }
@@ -64,12 +100,12 @@ public class Pass2WinHoldKeyTests
         k.Down(F9);
         using var w = new HoldKeyWatcher(F9, k.IsDown, TimeSpan.FromMilliseconds(5));
         var c = new Counter(w);
-        w.Start(); await Tick();
+        w.Start(); await k.Settle();
         Assert.Equal(0, c.Pressed);
-        k.Up(F9); await Tick();
+        k.Up(F9); await k.Settle();
         Assert.Equal(0, c.Released); // there was no press to release
-        k.Down(F9); await Tick();
-        k.Up(F9); await Tick();
+        k.Down(F9); await k.Settle();
+        k.Up(F9); await k.Settle();
         Assert.Equal(1, c.Pressed);
         Assert.Equal(1, c.Released);
     }
@@ -80,8 +116,8 @@ public class Pass2WinHoldKeyTests
         var k = new Keys();
         using var w = new HoldKeyWatcher(F9, k.IsDown, TimeSpan.FromMilliseconds(5));
         var c = new Counter(w);
-        w.Start(); await Tick();
-        k.Down(F9); await Tick(); k.Up(F9); await Tick();
+        w.Start(); await k.Settle();
+        k.Down(F9); await k.Settle(); k.Up(F9); await k.Settle();
         Assert.Equal((1, 1), (c.Pressed, c.Released));
     }
 
@@ -93,9 +129,9 @@ public class Pass2WinHoldKeyTests
         int released = 0;
         w.Pressed += () => throw new InvalidOperationException();
         w.Released += () => Interlocked.Increment(ref released);
-        w.Start(); await Tick();
-        k.Down(F9); await Tick(); k.Up(F9); await Tick();
-        k.Down(F9); await Tick(); k.Up(F9); await Tick();
+        w.Start(); await k.Settle();
+        k.Down(F9); await k.Settle(); k.Up(F9); await k.Settle();
+        k.Down(F9); await k.Settle(); k.Up(F9); await k.Settle();
         Assert.Equal(2, released);
     }
 

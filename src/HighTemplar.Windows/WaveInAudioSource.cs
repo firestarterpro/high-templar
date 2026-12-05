@@ -31,9 +31,20 @@ public sealed class WaveInAudioSource : IAudioSource
         if (!matched)
         {
             LastDeviceNotice = $"Microphone \"{inputDevice}\" was not found, so the default microphone is being used.";
-            DeviceFallback?.Invoke(LastDeviceNotice);
+            NotifyFallback(LastDeviceNotice);
         }
         return Task.FromResult<IAudioCapture>(new Capture(() => new WaveInEvent { DeviceNumber = device, WaveFormat = new WaveFormat(Rate, 16, 1), BufferMilliseconds = 50 }));
+    }
+
+    /// <summary>A notice is advisory: a subscriber that throws must not stop dictation or keep the other subscribers from hearing it.</summary>
+    internal void NotifyFallback(string notice)
+    {
+        var handlers = DeviceFallback;
+        if (handlers is null) return;
+        foreach (var h in handlers.GetInvocationList().Cast<Action<string>>())
+        {
+            try { h(notice); } catch (Exception) { }
+        }
     }
 
     /// <summary>

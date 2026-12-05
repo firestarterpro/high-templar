@@ -13,7 +13,7 @@ public class Pass2WinTrayTests
     [DllImport("user32.dll")] static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] static extern int GetWindowLong(nint hwnd, int index);
 
-    sealed class Recorder
+    internal sealed class Recorder
     {
         readonly object gate = new();
         public List<(uint Msg, nint Hwnd, uint Id)> Calls = [];
@@ -32,19 +32,28 @@ public class Pass2WinTrayTests
 
     static IReadOnlyList<TrayEntry> Menu() => [];
 
-    static TrayIcon? Make(Recorder r, TimeSpan? retry = null)
+    /// <summary>
+    /// Creates a tray and FAILS when its window does not exist. A runner without a desktop session, a window class that cannot be
+    /// registered and a window that cannot be created all end here, loudly: they must never turn the window tests green without
+    /// running one assertion.
+    /// </summary>
+    internal static TrayIcon Make(Recorder r, TimeSpan? retry = null) => MakeWith(r.Notify, retry);
+
+    internal static TrayIcon MakeWith(TrayIcon.NotifyFn notify, TimeSpan? retry = null)
     {
-        var t = new TrayIcon("test", "does-not-exist.ico", Menu, r.Notify, retry ?? TimeSpan.FromSeconds(30));
-        if (t.Hwnd != 0) return t;
-        t.Dispose();
-        return null; // no desktop in this session (a service or locked-down runner): nothing to test
+        var t = new TrayIcon("test", "does-not-exist.ico", Menu, notify, retry ?? TimeSpan.FromSeconds(30));
+        // The constructor waits at most 2 s; a loaded runner gets more time before the window is judged missing (bounded, and
+        // it stops early when the tray thread has already ended, which means creation failed for good).
+        for (int i = 0; i < 400 && t.Hwnd == 0 && t.ThreadAlive; i++) Thread.Sleep(25);
+        if (t.Hwnd == 0) { t.Dispose(); Assert.Fail("The tray window was not created (no desktop session, class registration failed, or CreateWindowEx failed)."); }
+        return t;
     }
 
     [Fact]
     public void The_tray_window_is_a_hidden_top_level_window_so_it_can_receive_broadcasts()
     {
         var rec = new Recorder();
-        using var tray = Make(rec); if (tray is null) return;
+        using var tray = Make(rec);
         Assert.True(IsWindow(tray.Hwnd));
         Assert.Equal(GetDesktopWindow(), GetAncestor(tray.Hwnd, 1 /* GA_PARENT */)); // a message-only window's parent is HWND_MESSAGE
         Assert.Equal(0, FindWindowEx(-3, 0, "HighTemplarTray", null));
@@ -56,7 +65,7 @@ public class Pass2WinTrayTests
     public void TaskbarCreated_adds_the_icon_again_after_an_explorer_restart()
     {
         var rec = new Recorder();
-        using var tray = Make(rec); if (tray is null) return;
+        using var tray = Make(rec);
         Assert.Equal(1, rec.Count(0));
         Assert.NotEqual(0u, TrayIcon.TaskbarCreatedMessage);
         SendMessage(tray.Hwnd, TrayIcon.TaskbarCreatedMessage, 0, 0);
@@ -68,7 +77,7 @@ public class Pass2WinTrayTests
     public async Task An_add_that_fails_at_startup_is_retried_until_the_shell_accepts_it_and_then_stops()
     {
         var rec = new Recorder { Accept = prior => prior >= 2 }; // the first two adds are refused
-        using var tray = Make(rec, TimeSpan.FromMilliseconds(40)); if (tray is null) return;
+        using var tray = Make(rec, TimeSpan.FromMilliseconds(40));
         for (int i = 0; i < 100 && rec.Count(0) < 3; i++) await Task.Delay(20);
         Assert.Equal(3, rec.Count(0));
         await Task.Delay(300);
@@ -78,10 +87,13 @@ public class Pass2WinTrayTests
     [Fact]
     public void Dispose_removes_the_icon_before_it_returns_and_ends_the_thread()
     {
-        for (int i = 0; i < 25; i++) // includes dispose straight after construction
+        // Dispose right after construction. The constructor blocks until the window exists, so "Dispose before the window exists"
+        // (the stopRequested branch in TrayIcon.Run) is NOT reached from here; it only happens when the 2 s ready wait times out,
+        // and no test drives that path (it would need a creation delay seam).
+        for (int i = 0; i < 25; i++)
         {
             var rec = new Recorder();
-            var tray = Make(rec); if (tray is null) return;
+            var tray = Make(rec);
             nint hwnd = tray.Hwnd;
             tray.Dispose();
             Assert.Equal(1, rec.Count(2)); // NIM_DELETE has run
@@ -97,11 +109,11 @@ public class Pass2WinTrayTests
     {
         const uint callbackMsg = 0x0401, lButtonUp = 0x0202;
         var rec1 = new Recorder(); var rec2 = new Recorder();
-        var first = Make(rec1); if (first is null) return;
+        var first = Make(rec1);
         int firstOpened = 0, secondOpened = 0;
         first.Opened += () => firstOpened++;
         first.Dispose();
-        using var second = Make(rec2); if (second is null) return;
+        using var second = Make(rec2);
         second.Opened += () => secondOpened++;
         SendMessage(second.Hwnd, callbackMsg, 1, (nint)lButtonUp);
         Assert.Equal(1, secondOpened);
@@ -112,8 +124,8 @@ public class Pass2WinTrayTests
     public void Two_live_instances_do_not_share_handlers()
     {
         const uint callbackMsg = 0x0401, lButtonUp = 0x0202;
-        using var a = Make(new Recorder()); if (a is null) return;
-        using var b = Make(new Recorder()); if (b is null) return;
+        using var a = Make(new Recorder());
+        using var b = Make(new Recorder());
         int aOpened = 0, bOpened = 0;
         a.Opened += () => aOpened++; b.Opened += () => bOpened++;
         SendMessage(b.Hwnd, callbackMsg, 1, (nint)lButtonUp);

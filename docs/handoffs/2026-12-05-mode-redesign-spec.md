@@ -12,8 +12,9 @@ Status: **Proposed, not built.** Merges the owner's Gemini-assisted redesign wit
 
 ## Architecture: Output Mode + Context Pack
 
+- **Two independent layers, each chosen on its own.** The Output Mode never decides which context is sent, and the Context Pack level never decides the text shape.
 - **Output Mode** is the shape of the text. Chosen per take: per-app preference (existing `AppMode` learning), Logi Cool J or palette override, optional spoken prefix.
-- **Context Pack** is a small manifest assembled by code before the rewrite call, then a layer **Term Resolver** that runs across any mode.
+- **Context Pack level** is Off, Light (about 300 tokens) or Full (about 800 tokens). Each mode supplies a default level (the budget column below), and the user can override it per app, per take, or from a Logi Cool J button. The **Context Pack** is a small manifest assembled by code before the rewrite call, then a layer **Term Resolver** that runs across any mode.
 - Order per take (unchanged from Phase 3): transcribe, store raw, build pack, rewrite or rules, validate, insert. A failed rewrite or failed validation never loses the raw text.
 
 ## Final lineup (8 visible modes)

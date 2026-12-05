@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Shared Psionic Design System Tokens (must match LogiCoolJ.Surface.PsionicPalette) -->
+  <Color x:Key="PsionicVoidColor">#0A0D14</Color>
+  <Color x:Key="PsionicPanelColor">#121726</Color>
+  <Color x:Key="PsionicElevatedColor">#1A2038</Color>
+  <Color x:Key="PsionicHairlineColor">#2A3358</Color>
+
+  <Color x:Key="PsionicTextPrimaryColor">#F1F5F9</Color>
+  <Color x:Key="PsionicTextDimColor">#94A3B8</Color>
+  <Color x:Key="PsionicTextMutedColor">#64748B</Color>
+
+  <Color x:Key="PsionicVioletColor">#8B7CFF</Color>
+  <Color x:Key="PsionicVioletDeepColor">#5B4DD6</Color>
+  <Color x:Key="PsionicVioletRingColor">#C4B5FD</Color>
+
+  <Color x:Key="PsionicCyanColor">#38BDF8</Color>
+  <Color x:Key="PsionicAmberColor">#F59E0B</Color>
+  <Color x:Key="PsionicEmeraldColor">#10B981</Color>
+  <Color x:Key="PsionicCrimsonColor">#EF4444</Color>
+
+  <SolidColorBrush x:Key="PsionicVoidBrush" Color="{StaticResource PsionicVoidColor}" />
+  <SolidColorBrush x:Key="PsionicPanelBrush" Color="{StaticResource PsionicPanelColor}" />
+  <SolidColorBrush x:Key="PsionicElevatedBrush" Color="{StaticResource PsionicElevatedColor}" />
+  <SolidColorBrush x:Key="PsionicHairlineBrush" Color="{StaticResource PsionicHairlineColor}" />
+
+  <SolidColorBrush x:Key="PsionicTextPrimaryBrush" Color="{StaticResource PsionicTextPrimaryColor}" />
+  <SolidColorBrush x:Key="PsionicTextDimBrush" Color="{StaticResource PsionicTextDimColor}" />
+  <SolidColorBrush x:Key="PsionicTextMutedBrush" Color="{StaticResource PsionicTextMutedColor}" />
+
+  <SolidColorBrush x:Key="PsionicVioletBrush" Color="{StaticResource PsionicVioletColor}" />
+  <SolidColorBrush x:Key="PsionicVioletDeepBrush" Color="{StaticResource PsionicVioletDeepColor}" />
+  <SolidColorBrush x:Key="PsionicVioletRingBrush" Color="{StaticResource PsionicVioletRingColor}" />
+
+  <SolidColorBrush x:Key="StateListeningBrush" Color="{StaticResource PsionicCyanColor}" />
+  <SolidColorBrush x:Key="StateProcessingBrush" Color="{StaticResource PsionicAmberColor}" />
+  <SolidColorBrush x:Key="StateConfirmedBrush" Color="{StaticResource PsionicEmeraldColor}" />
+  <SolidColorBrush x:Key="StateAttentionBrush" Color="{StaticResource PsionicCrimsonColor}" />
+
+  <!-- Override WinUI Focus Visual with light-violet focus ring -->
+  <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="{StaticResource PsionicVioletRingColor}" />
+  <SolidColorBrush x:Key="SystemAccentColorBrush" Color="{StaticResource PsionicVioletColor}" />
+
+  <FontFamily x:Key="PsionicMonoFont">Cascadia Mono, Consolas</FontFamily>
+</ResourceDictionary>

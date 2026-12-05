@@ -1,14 +1,17 @@
+using HighTemplar.Engine;
 using HighTemplar.ViewModels;
 using HighTemplar.Windows;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using WinRT.Interop;
 
 namespace HighTemplar.WinUI;
 
 /// <summary>Passive Storm HUD: state only, never takes focus, hidden from Alt+Tab, always on top, no title bar.</summary>
-public sealed partial class HudWindow : Microsoft.UI.Xaml.Window
+public sealed partial class HudWindow : Window
 {
-    const int HudWidth = 260, LabelHeight = 48, DetailHeight = 120;
+    const int HudWidth = 320, LabelHeight = 52, DetailHeight = 112;
     readonly HudViewModel vm;
     int placedHeight; // 0 until the first show
 
@@ -25,18 +28,28 @@ public sealed partial class HudWindow : Microsoft.UI.Xaml.Window
 
     void Apply()
     {
+        bool attention = vm.Detail.Length > 0 && vm.State is DictationState.Idle or DictationState.Completed or DictationState.Failed;
+        Orb.SetState(vm.State, attention);
+        PillBorder.BorderBrush = StateBrush(vm.State, attention);
         LabelText.Text = vm.Label;
-        // The reason behind "Needs attention" (a refused start, a held take) is shown under the headline, so a failure is never just a colour.
         DetailText.Text = vm.Detail;
-        DetailText.Visibility = vm.Detail.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        DetailText.Visibility = vm.Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (vm.IsVisible) { Place(); AppWindow.Show(false); } // Show(false) does not activate the window
         else AppWindow.Hide();
     }
 
-    /// <summary>
-    /// Sizes the window for what it shows and, on the first show and whenever the size changes, puts it inside the primary display's
-    /// work area (the OS default placement of a never-activated window is not guaranteed to be on screen).
-    /// </summary>
+    Brush StateBrush(DictationState state, bool attention)
+    {
+        string key = (attention || state == DictationState.Failed) ? "StateAttentionBrush" : state switch
+        {
+            DictationState.Arming or DictationState.Listening or DictationState.Segmenting => "StateListeningBrush",
+            DictationState.Transcribing or DictationState.Transforming or DictationState.Inserting => "StateProcessingBrush",
+            DictationState.Completed => "StateConfirmedBrush",
+            _ => "PsionicHairlineBrush"
+        };
+        return (Brush)Microsoft.UI.Xaml.Application.Current.Resources[key];
+    }
+
     void Place()
     {
         int height = vm.Detail.Length > 0 ? DetailHeight : LabelHeight;

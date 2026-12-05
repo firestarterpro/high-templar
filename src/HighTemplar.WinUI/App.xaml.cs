@@ -20,7 +20,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     SettingsWindow? settingsWindow;
     RecoveryWindow? recovery;
     DiagnosticsWindow? diagnostics;
-    GlobalHotkey? toggleKey, paletteKey;
+    GlobalHotkey? toggleKey, paletteKey, f9Key;
     HoldToTalkController? hold;
     TrayIcon? tray;
     SurfacePipeServer? surface;
@@ -164,6 +164,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         toggleKey = new GlobalHotkey(GlobalHotkey.ModControl | GlobalHotkey.ModAlt, 0x20);
         toggleKey.Pressed += () => main.DispatcherQueue.TryEnqueue(async () => await vm.ToggleAsync());
         if (!await toggleKey.Registered) vm.ReportStatus("Hotkey Ctrl+Alt+Space is in use by another app.");
+        // F9 also toggles dictation in Tap mode. In Hold mode the hold watcher owns F9, so this press is ignored.
+        f9Key = new GlobalHotkey(0, 0x78);
+        f9Key.Pressed += () => main.DispatcherQueue.TryEnqueue(async () => { try { if (settings.Current.Style == RecordingStyle.Hold) return; } catch (Exception) { } await vm.ToggleAsync(); });
+        if (!await f9Key.Registered) vm.ReportStatus("Hotkey F9 is in use by another app.");
         paletteKey = new GlobalHotkey(GlobalHotkey.ModControl | GlobalHotkey.ModAlt, 0x50);
         paletteKey.Pressed += () => main.DispatcherQueue.TryEnqueue(ShowPalette);
         if (!await paletteKey.Registered) vm.ReportStatus("Hotkey Ctrl+Alt+P is in use by another app.");
@@ -308,7 +312,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         try
         {
             var held = hold;
-            held?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
+            held?.Dispose(); toggleKey?.Dispose(); f9Key?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
             var session = Services is null ? null : new DictationShutdownSession(Services.GetRequiredService<DictationService>());
             // Dispose only queues the hold's stop; wait (bounded) for that and for any start still opening, so the session is stopped once and
             // the services are not disposed under a start or stop that is still running.

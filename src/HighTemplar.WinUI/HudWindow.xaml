@@ -1,10 +1,25 @@
 <Window x:Class="HighTemplar.WinUI.HudWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Grid Padding="16,8" Background="#CC101018">
-    <StackPanel Spacing="2">
-      <TextBlock x:Name="LabelText" Foreground="White" FontSize="16"/>
-      <TextBlock x:Name="DetailText" Foreground="White" FontSize="12" TextWrapping="Wrap" MaxLines="5" Visibility="Collapsed"/>
-    </StackPanel>
-  </Grid>
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:HighTemplar.WinUI.Controls">
+  <Border x:Name="PillBorder"
+          Background="{StaticResource PsionicVoidBrush}"
+          BorderBrush="{StaticResource PsionicHairlineBrush}"
+          BorderThickness="1.5"
+          CornerRadius="10"
+          Padding="14,10">
+    <Grid ColumnSpacing="10">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <c:StormOrb x:Name="Orb" VerticalAlignment="Center"/>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+        <TextBlock x:Name="LabelText" Foreground="{StaticResource PsionicTextPrimaryBrush}" FontSize="13" FontWeight="SemiBold"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="DetailText" Foreground="{StaticResource PsionicTextDimBrush}" FontSize="12" TextWrapping="Wrap" MaxLines="3"
+                   TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+      </StackPanel>
+    </Grid>
+  </Border>
 </Window>

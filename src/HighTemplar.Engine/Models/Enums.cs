@@ -64,6 +64,7 @@ public enum ReasonCode
     HighTemplarTookFocus,
     TargetUnsupported,
     UserSelectedOtherTarget,
+    TargetProtectionUnverified,
 
     // Audio
     AudioDeviceUnavailable = 200,
@@ -105,6 +106,7 @@ public enum ReasonCode
     InvalidTransition,
     AlreadyRunning,
     TranscriptNotFound,
+    InternalError,
 
     // Context, research and surfaces
     InvalidSettings = 700,

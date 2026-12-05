@@ -9,7 +9,17 @@ namespace HighTemplar.Windows;
 /// </summary>
 public sealed class WinInsertionService(ITargetService targets, ClipboardAccess clipboard, IEnumerable<AppProfile>? profiles = null, IUiaInserter? uia = null) : IInsertionService
 {
+    // The clipboard and the keyboard queue are process-wide: a dictation take, a surface insertion and a recovery insertion must never interleave.
+    readonly SemaphoreSlim gate = new(1, 1);
+
     public async Task<InsertionResult> InsertAsync(InsertionRequest request, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try { return await InsertCoreAsync(request, ct); }
+        finally { gate.Release(); }
+    }
+
+    async Task<InsertionResult> InsertCoreAsync(InsertionRequest request, CancellationToken ct)
     {
         var profile = AppProfiles.Find(request.Target.ProcessName, profiles);
         var plan = InsertionPlanner.Plan(request.Target, profile, request.Policy);
@@ -17,7 +27,13 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
 
         var current = await targets.ObserveAsync(request.Target, ct);
         var changed = TargetEvaluator.Evaluate(request.Target, current);
-        if (changed != ReasonCode.None)
+        // The field can turn into a protected one between the caller's check and now. That is a refusal, not a hold: nothing is typed and,
+        // as in the planner, nothing is put on the clipboard either.
+        if (changed == ReasonCode.TargetProtectedField)
+            return new(InsertionOutcome.Refused, changed, InsertionStrategy.None, Message: TargetEvaluator.Explain(changed));
+        if (TargetEvaluator.IsDegradable(changed))
+            plan = plan with { Strategy = InsertionStrategy.CopyOnly, Chord = PasteChord.None, Reason = changed, Explanation = TargetEvaluator.Explain(changed) };
+        else if (changed != ReasonCode.None)
             return Held(request.Text, changed, TargetEvaluator.Explain(changed));
 
         if (plan.Strategy == InsertionStrategy.UiaValue && uia is not null)
@@ -44,10 +60,17 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
         return new(InsertionOutcome.Unconfirmed, ReasonCode.None, plan.Strategy, decision.Reason, decision.Explanation);
     }
 
-    public Task<InsertionResult> CopyAsync(string text, CancellationToken ct) =>
-        Task.FromResult(clipboard.TryWrite(text)
-            ? new InsertionResult(InsertionOutcome.CopiedOnly, ReasonCode.CopiedOnly, InsertionStrategy.CopyOnly)
-            : new InsertionResult(InsertionOutcome.Failed, ReasonCode.InsertionFailed, InsertionStrategy.CopyOnly));
+    public async Task<InsertionResult> CopyAsync(string text, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            return clipboard.TryWrite(text)
+                ? new InsertionResult(InsertionOutcome.CopiedOnly, ReasonCode.CopiedOnly, InsertionStrategy.CopyOnly)
+                : new InsertionResult(InsertionOutcome.Failed, ReasonCode.InsertionFailed, InsertionStrategy.CopyOnly);
+        }
+        finally { gate.Release(); }
+    }
 
     InsertionResult Held(string text, ReasonCode reason, string why)
     {

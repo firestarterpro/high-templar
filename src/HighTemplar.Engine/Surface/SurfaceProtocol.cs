@@ -99,12 +99,15 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     readonly HashSet<string> subscribed = [];
     LensSession? lens;
-    bool greeted;
+    volatile bool greeted;
+    // One request or refresh at a time: the pipe thread (requests) and the app threads (Refresh after a state change) share the lens,
+    // the subscription set and the last-view cache, none of which are thread safe.
+    readonly SemaphoreSlim gate = new(1, 1);
 
     public bool Greeted => greeted;
     public bool VersionMismatch { get; private set; }
     /// <summary>Events produced outside a request (text changed, selection moved). The transport drains this.</summary>
-    public Queue<SurfaceMessage> Pending { get; } = new();
+    public System.Collections.Concurrent.ConcurrentQueue<SurfaceMessage> Pending { get; } = new();
 
     public Dictionary<string, bool> Capabilities => new()
     {
@@ -112,6 +115,13 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     };
 
     public async Task<SurfaceMessage> HandleAsync(SurfaceMessage req, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try { return await HandleCoreAsync(req, ct); }
+        finally { gate.Release(); }
+    }
+
+    async Task<SurfaceMessage> HandleCoreAsync(SurfaceMessage req, CancellationToken ct)
     {
         if (req.Kind != "req") return SurfaceMessage.Response(req, false, code: "bad_request", message: "Expected a request.");
         if (req.Name == "ping") return SurfaceMessage.Response(req, true);
@@ -154,20 +164,35 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
                     if (subscribed.Contains("lens") && lens is { HasText: true }) Pending.Enqueue(LensEvent());
                     return SurfaceMessage.Response(req, true, new JsonObject { ["privacyBlank"] = host.PrivacyBlank });
                 }
+                case "selection.highlight":
+                    return SurfaceMessage.Response(req, false, code: "unavailable", message: "Highlight is not available yet."); // contract 7: never a silent no-op
                 case "selection.open":
                 {
                     var r = await host.HandleIntentAsync("app.open", body, ct);
-                    return r is null ? SurfaceMessage.Response(req, false, code: "unsupported") : SurfaceMessage.Response(req, true, r);
+                    return FromHost(req, r);
                 }
                 default:
                 {
                     var r = await host.HandleIntentAsync(req.Name, body, ct);
-                    return r is null ? SurfaceMessage.Response(req, false, code: "unsupported") : SurfaceMessage.Response(req, true, r);
+                    return FromHost(req, r);
                 }
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return SurfaceMessage.Response(req, false, code: "internal", message: "Request failed."); }
+    }
+
+    /// <summary>A host answer of <c>ok:false</c> (with a <c>reason</c> that is a contract code) is an error response, not a success that happens to say no.</summary>
+    static SurfaceMessage FromHost(SurfaceMessage req, JsonObject? r)
+    {
+        if (r is null) return SurfaceMessage.Response(req, false, code: "unsupported");
+        if (r["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && !ok)
+        {
+            string code = r["reason"]?.GetValue<string>() ?? "bad_request";
+            r.Remove("ok"); r.Remove("reason");
+            return SurfaceMessage.Response(req, false, r, code: code, message: "Request failed.");
+        }
+        return SurfaceMessage.Response(req, true, r);
     }
 
     SurfaceMessage Hello(SurfaceMessage req)
@@ -208,6 +233,14 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     /// <summary>Bring the lens up to date with the host's active text. Returns true when something changed.</summary>
     public bool Refresh()
+    {
+        if (!greeted) return false;
+        gate.Wait();
+        try { return RefreshCore(); }
+        finally { gate.Release(); }
+    }
+
+    bool RefreshCore()
     {
         if (!greeted) return false;
         bool changed = RefreshLens();
@@ -264,13 +297,13 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     SurfaceMessage Snapshot(SurfaceMessage req, string view)
     {
-        Refresh();
+        RefreshCore();
         return view == "lens" ? SurfaceMessage.Response(req, true, LensBody(), sensitive: true) : SurfaceMessage.Response(req, true, SelectionBody());
     }
 
     SurfaceMessage Mutate(SurfaceMessage req, Func<LensSession, ReasonCode> op, bool emitSelection)
     {
-        Refresh();
+        RefreshCore();
         if (lens is null || !lens.HasText) return SurfaceMessage.Response(req, false, code: "not_found");
         var r = op(lens);
         if (r != ReasonCode.None)
@@ -317,7 +350,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     async Task<SurfaceMessage> Act(SurfaceMessage req, bool copy, CancellationToken ct)
     {
-        Refresh();
+        RefreshCore();
         string? text = lens?.SelectedText();
         var active = host.Active();
         if (text is null || active is null) return SurfaceMessage.Response(req, false, code: "not_found");
@@ -330,7 +363,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     async Task<SurfaceMessage> TransformAsync(SurfaceMessage req, string instruction, CancellationToken ct)
     {
-        Refresh();
+        RefreshCore();
         var chunk = lens?.SelectedChunkRef;
         string? text = lens?.SelectedText();
         var active = host.Active();

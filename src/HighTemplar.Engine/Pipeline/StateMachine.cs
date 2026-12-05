@@ -50,7 +50,14 @@ public sealed class DictationStateMachine(IClock clock)
             State = to;
             history.Add(change);
         }
-        Changed?.Invoke(change);
+        if (Changed is { } handlers)
+        {
+            // Each subscriber is isolated: a throwing UI handler must not break a state change in the middle of a take.
+            foreach (var h in handlers.GetInvocationList().Cast<Action<StateChange>>())
+            {
+                try { h(change); } catch (Exception) { }
+            }
+        }
         return true;
     }
 

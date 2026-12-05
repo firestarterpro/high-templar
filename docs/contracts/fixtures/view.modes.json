@@ -1,0 +1,81 @@
+{
+  "modes": [
+    {
+      "id": 0,
+      "label": "Raw",
+      "tier": "core",
+      "slot": 1,
+      "current": false
+    },
+    {
+      "id": 1,
+      "label": "Clean",
+      "tier": "core",
+      "slot": 2,
+      "current": true
+    },
+    {
+      "id": 8,
+      "label": "Codex / Agent",
+      "tier": "core",
+      "slot": 3,
+      "current": false
+    },
+    {
+      "id": 9,
+      "label": "Copilot / Chat",
+      "tier": "core",
+      "slot": 4,
+      "current": false
+    },
+    {
+      "id": 13,
+      "label": "Tight",
+      "tier": "core",
+      "slot": 5,
+      "current": false
+    },
+    {
+      "id": 10,
+      "label": "Handoff",
+      "tier": "core",
+      "slot": 6,
+      "current": false
+    },
+    {
+      "id": 14,
+      "label": "Clip-to-Text",
+      "tier": "oneshot",
+      "slot": 0,
+      "current": false
+    },
+    {
+      "id": 15,
+      "label": "Grocery List",
+      "tier": "oneshot",
+      "slot": 0,
+      "current": false
+    },
+    {
+      "id": 16,
+      "label": "Fast Text",
+      "tier": "oneshot",
+      "slot": 0,
+      "current": false
+    },
+    {
+      "id": 17,
+      "label": "Banter",
+      "tier": "oneshot",
+      "slot": 0,
+      "current": false
+    },
+    {
+      "id": 11,
+      "label": "Strict Record",
+      "tier": "oneshot",
+      "slot": 0,
+      "current": false
+    }
+  ]
+}

@@ -51,14 +51,33 @@ public static class StormChunker
         for (int i = 0; i < merged.Count; i++)
         {
             var (s, e, cut) = merged[i];
-            string display = text[s..e].Trim();
+            string display = Flatten(text[s..e]);
             bool truncated = display.Length > cap;
-            if (truncated) display = display[..(cap - 1)] + "…";
+            if (truncated)
+            {
+                int keep = cap - 1;
+                if (keep > 0 && char.IsHighSurrogate(display[keep - 1])) keep--; // never cut a surrogate pair in half
+                display = display[..keep] + "…";
+            }
             bool fromPrev = i > 0 && merged[i - 1].Cut;
             string id = "c" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{version}|{i}|{s}|{e}")))[..8].ToLowerInvariant();
             chunks.Add(new(id, i, s, e - s, display, truncated, fromPrev, cut));
         }
         return chunks;
+    }
+
+    /// <summary>Tile text has no line breaks: the surface wraps within <c>maxLines</c> itself, so runs of whitespace (including newlines) become one space.</summary>
+    static string Flatten(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        bool space = false;
+        foreach (char c in s.Trim())
+        {
+            if (char.IsWhiteSpace(c)) { space = true; continue; }
+            if (space) { sb.Append(' '); space = false; }
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     static int NextEnd(string t, int start, int cap, out bool cut)
@@ -132,11 +151,14 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
     /// <summary>Load a text version. Returns true when an existing selection was carried across a version change.</summary>
     public bool Load(TextRef r, string newText, bool isLive)
     {
-        int carryOffset = active >= 0 && active < chunks.Count ? chunks[active].Start : -1;
-        bool changed = current != default && current.Version != r.Version;
+        // A selection is carried across versions of the SAME transcript (raw to transformed). A different transcript starts at its first chunk.
+        bool sameTranscript = current != default && current.TranscriptId == r.TranscriptId;
+        int carryOffset = sameTranscript && active >= 0 && active < chunks.Count ? chunks[active].Start : -1;
+        bool changed = sameTranscript && current.Version != r.Version;
         current = r; text = newText; live = isLive;
         chunks = StormChunker.Chunk(newText, r.Version, Metrics);
         if (chunks.Count == 0) { anchor = active = -1; page = 0; return false; }
+        if (!sameTranscript) { anchor = active = 0; page = 0; return false; }
         if (carryOffset >= 0 && changed)
         {
             int i = chunks.ToList().FindLastIndex(c => c.Start <= carryOffset);
@@ -150,9 +172,10 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
     public void Relayout(SurfaceMetrics m)
     {
         if (current == default) { Metrics = m; return; }
-        int offset = active >= 0 ? chunks[active].Start : 0;
+        int offset = active >= 0 && active < chunks.Count ? chunks[active].Start : 0;
         Metrics = m;
         chunks = StormChunker.Chunk(text, current.Version, m);
+        if (chunks.Count == 0) { anchor = active = -1; page = 0; return; }
         active = anchor = Math.Max(0, chunks.ToList().FindLastIndex(c => c.Start <= offset));
         page = chunks.Count == 0 ? 0 : active / m.PageSize;
     }

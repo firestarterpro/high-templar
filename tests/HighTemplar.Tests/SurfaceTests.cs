@@ -328,7 +328,7 @@ public class SurfaceEndpointTests
         string next = "Brand new text. It has two sentences.";
         host.Current = FakeHost.Text(next);
         Assert.True(ep.Refresh());
-        var ev = ep.Pending.Dequeue();
+        Assert.True(ep.Pending.TryDequeue(out var ev));
         Assert.Equal("view.changed", ev.Name);
         Assert.True(ev.Sensitive);
         Assert.False(ep.Refresh());

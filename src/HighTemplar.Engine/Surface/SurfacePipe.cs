@@ -24,6 +24,8 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
         public SurfaceEndpoint? Endpoint;
         public StreamWriter? Writer;
         public readonly SemaphoreSlim WriteGate = new(1, 1);
+        /// <summary>Keeps a response and the events it caused together and in order, and stops two drains from reordering the queue.</summary>
+        public readonly SemaphoreSlim Order = new(1, 1);
         public Task? Task;
         public void Cancel() { try { Cts.Cancel(); } catch (ObjectDisposedException) { } try { Pipe.Dispose(); } catch (Exception) { } }
         public void Dispose() { try { Pipe.Dispose(); } catch (Exception) { } Cts.Dispose(); }
@@ -91,9 +93,14 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
                 continue;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var res = await ep.HandleAsync(req, ct);
-            await SendAsync(c, res, ct);
-            await DrainAsync(c, ct);
+            await c.Order.WaitAsync(ct);
+            try
+            {
+                var res = await ep.HandleAsync(req, ct);
+                await SendAsync(c, res, ct);
+                await DrainCoreAsync(c, ct);
+            }
+            finally { c.Order.Release(); }
             trace?.Invoke($"handled {req.Name} {sw.ElapsedMilliseconds}ms");
         }
     }
@@ -144,6 +151,13 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
     }
 
     async Task DrainAsync(Connection c, CancellationToken ct)
+    {
+        await c.Order.WaitAsync(ct);
+        try { await DrainCoreAsync(c, ct); }
+        finally { c.Order.Release(); }
+    }
+
+    async Task DrainCoreAsync(Connection c, CancellationToken ct)
     {
         var ep = c.Endpoint;
         while (ep is not null && ep.Pending.TryDequeue(out var m)) await SendAsync(c, m, ct);

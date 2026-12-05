@@ -58,7 +58,7 @@ public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStor
         if (!found.Ok) return Result<InsertionResult>.Fail(found.Reason, found.Message);
         var target = await targets.CaptureAsync(ct);
         var check = TargetEvaluator.Evaluate(target, target);
-        if (check is not (ReasonCode.None or ReasonCode.TargetElevated or ReasonCode.TargetUnsupported))
+        if (check != ReasonCode.None && !TargetEvaluator.IsDegradable(check))
             return Result<InsertionResult>.Fail(check, TargetEvaluator.Explain(check));
         var result = await insertion.InsertAsync(new InsertionRequest(target, raw ? found.Value!.RawText : found.Value!.BestText,
             settings.Current.ClipboardPolicy, found.Value.TakeId), ct);

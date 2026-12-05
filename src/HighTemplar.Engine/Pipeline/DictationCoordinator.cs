@@ -71,7 +71,24 @@ public sealed class DictationCoordinator
     public event Action<TakeResult>? TakeCompleted;
     public event Action<SessionResult>? SessionEnded;
 
-    void Emit(DiagnosticEvent e) => diagnostics.Record(e with { Timestamp = clock.UtcNow });
+    void Emit(DiagnosticEvent e)
+    {
+        try { diagnostics.Record(e with { Timestamp = clock.UtcNow }); }
+        catch (Exception) { /* diagnostics must never break dictation */ }
+    }
+
+    /// <summary>
+    /// Raises an event to every subscriber, isolating each one. A throwing UI or surface handler must never fault the session
+    /// (that left the microphone open and the coordinator permanently "already running").
+    /// </summary>
+    static void Raise<T>(Action<T>? handlers, T arg)
+    {
+        if (handlers is null) return;
+        foreach (var h in handlers.GetInvocationList().Cast<Action<T>>())
+        {
+            try { h(arg); } catch (Exception) { }
+        }
+    }
 
     public async Task<Result<Guid>> StartAsync(RecordingStyle style, Guid? logiCommandId = null, CancellationToken ct = default)
     {
@@ -81,23 +98,32 @@ public sealed class DictationCoordinator
             if (session is not null) return Result<Guid>.Fail(ReasonCode.AlreadyRunning, "A dictation session is already running.");
             session = s = new Session { Capture = null!, Style = style, LogiCommandId = logiCommandId };
         }
-        s.Settings = settings.Current;
-        if (Machine.State is DictationState.Completed or DictationState.Failed) Machine.ReturnToIdle();
-        Machine.Transition(DictationState.Arming);
-        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionStarted, SessionId = s.Id, Style = style, LogiCommandId = logiCommandId });
+        try
+        {
+            s.Settings = settings.Current;
+            if (Machine.State is DictationState.Completed or DictationState.Failed) Machine.ReturnToIdle();
+            Machine.Transition(DictationState.Arming);
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionStarted, SessionId = s.Id, Style = style, LogiCommandId = logiCommandId });
 
-        try { s.Target = await targets.CaptureAsync(ct); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
-        catch (Exception) { s.Target = new TargetInfo { Class = TargetClass.Unknown }; }
+            try { s.Target = await targets.CaptureAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+            catch (Exception) { s.Target = new TargetInfo { Class = TargetClass.Unknown }; }
 
-        try { s.Capture = await audio.OpenAsync(s.Settings.InputDevice, ct); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
-        catch (AudioException e) { return Abort(s, e.Reason, e.Message, DictationState.Failed); }
-        catch (Exception e) { return Abort(s, ReasonCode.AudioDeviceUnavailable, e.Message, DictationState.Failed); }
+            try { s.Capture = await audio.OpenAsync(s.Settings.InputDevice, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+            catch (AudioException e) { return Abort(s, e.Reason, e.Message, DictationState.Failed); }
+            catch (Exception e) { return Abort(s, ReasonCode.AudioDeviceUnavailable, e.Message, DictationState.Failed); }
 
-        Machine.Transition(DictationState.Listening);
-        s.Run = Task.Run(() => RunAsync(s));
-        return Result<Guid>.Success(s.Id);
+            Machine.Transition(DictationState.Listening);
+            s.Run = Task.Run(() => RunAsync(s));
+            return Result<Guid>.Success(s.Id);
+        }
+        catch (Exception)
+        {
+            // An unexpected failure while arming (for example an invalid state transition) must release the session, or every later start would report "already running".
+            if (s.Capture is not null) { try { await s.Capture.DisposeAsync(); } catch (Exception) { } }
+            return Abort(s, ReasonCode.InternalError, "Dictation could not start.", DictationState.Failed);
+        }
     }
 
     Result<Guid> Abort(Session s, ReasonCode reason, string message, DictationState state)
@@ -131,10 +157,17 @@ public sealed class DictationCoordinator
 
     async Task<SessionResult> RunAsync(Session s)
     {
-        var pump = PumpAsync(s);
-        var process = ProcessAsync(s);
-        await Task.WhenAll(pump, process);
-        await s.Capture.DisposeAsync();
+        try
+        {
+            var pump = PumpAsync(s);
+            var process = ProcessAsync(s);
+            try { await Task.WhenAll(pump, process); }
+            catch (Exception) { if (s.EndReason == ReasonCode.None) s.EndReason = ReasonCode.InternalError; }
+        }
+        finally
+        {
+            try { await s.Capture.DisposeAsync(); } catch (Exception) { }
+        }
         if (s.EndReason == ReasonCode.None && s.Takes.Count == 0) s.EndReason = ReasonCode.NoSpeechDetected;
 
         if (s.EndReason == ReasonCode.Cancelled) Machine.TryTransition(DictationState.Idle, ReasonCode.Cancelled);
@@ -145,7 +178,7 @@ public sealed class DictationCoordinator
         var result = new SessionResult(s.Id, s.Style, s.EndReason, s.Takes.ToArray());
         lock (gate) session = null;
         Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = s.EndReason, LogiCommandId = s.LogiCommandId });
-        SessionEnded?.Invoke(result);
+        Raise(SessionEnded, result);
         return result;
     }
 
@@ -207,7 +240,7 @@ public sealed class DictationCoordinator
             if (s.Cancel.IsCancellationRequested) continue; // discard queued audio
             var take = await ProcessSegmentAsync(s, segment);
             s.Takes.Add(take);
-            TakeCompleted?.Invoke(take);
+            Raise(TakeCompleted, take);
             if (!s.Draining && !s.Cancel.IsCancellationRequested) Machine.TryTransition(DictationState.Listening);
         }
     }
@@ -332,7 +365,7 @@ public sealed class DictationCoordinator
             catch (Exception) { observed = s.Target with { WindowExists = false }; }
             var check = TargetEvaluator.Evaluate(s.Target, observed);
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.TargetCheck, SessionId = s.Id, TakeId = takeId, Reason = check, TargetClass = observed.Class });
-            bool degradable = check is ReasonCode.TargetElevated or ReasonCode.TargetUnsupported; // service falls back to copy-only
+            bool degradable = TargetEvaluator.IsDegradable(check); // service falls back to copy-only
             if (check != ReasonCode.None && !degradable)
             {
                 var refused = new InsertionResult(check == ReasonCode.TargetProtectedField ? InsertionOutcome.Refused : InsertionOutcome.Held, check, InsertionStrategy.None);
@@ -362,6 +395,11 @@ public sealed class DictationCoordinator
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return Finish(TakeOutcome.Cancelled, ReasonCode.Cancelled);
+        }
+        catch (Exception)
+        {
+            // Anything unexpected ends this take as failed. The session keeps listening, and a transcript stored before the failure stays recoverable.
+            return Finish(TakeOutcome.Failed, ReasonCode.InternalError);
         }
     }
 

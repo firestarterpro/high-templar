@@ -53,17 +53,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         services.AddHighTemplarPersistence();
         services.AddHighTemplarApplication();
         services.AddHighTemplarWindows(new FlaUiaProbe());
-        services.AddSingleton<IDictationControl>(sp => new DictationControlAdapter(sp.GetRequiredService<DictationService>()));
-        services.AddSingleton<ITakeActions>(sp => new TakeActionsAdapter(sp.GetRequiredService<TranscriptUseCases>()));
-        services.AddSingleton<ISettingsEditor>(sp => new SettingsEditorAdapter(sp.GetRequiredService<ProtectedSettingsStore>()));
-        services.AddSingleton<CommandCenterViewModel>();
-        services.AddSingleton<PaletteViewModel>();
-        services.AddSingleton(sp => new SettingsViewModel(sp.GetRequiredService<ISettingsEditor>(), k => KeyNames.TryParse(k, out _)));
-        services.AddSingleton<IDiagnosticsSource>(sp => new DiagnosticsSourceAdapter(sp.GetRequiredService<DiagnosticsReader>()));
-        services.AddSingleton<DiagnosticsViewModel>();
-        services.AddSingleton<IRecoveryTransactions>(sp => new RecoveryTransactionsAdapter(sp.GetRequiredService<IInsertionTransactionLog>(), sp.GetRequiredService<IInsertionService>()));
-        services.AddSingleton(sp => new RecoveryViewModel(sp.GetRequiredService<ITakeActions>(), sp.GetRequiredService<IRecoveryTransactions>()));
-        services.AddSingleton<TrayViewModel>();
+        services.AddHighTemplarShell(k => KeyNames.TryParse(k, out _));
         Services = services.BuildServiceProvider();
 
         // One-time, read-only import of the prototype's protected state (key, history, preferences). It never touches the original file,
@@ -158,7 +148,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             var host = new SurfaceHostAdapter(dictation, Services.GetRequiredService<RecentTranscripts>(), Services.GetRequiredService<ITranscriptStore>(),
                 Services.GetRequiredService<IUsageMeter>(), Services.GetRequiredService<ISettingsSource>(), Services.GetRequiredService<IInsertionService>(),
                 Services.GetRequiredService<ITargetService>(), Services.GetRequiredService<IClock>(),
-                _ => main!.DispatcherQueue.TryEnqueue(ShowMain), () => ShowLogsFolder());
+                _ => main!.DispatcherQueue.TryEnqueue(ShowMain), () => ShowLogsFolder(), Services.GetRequiredService<TranscriptUseCases>());
             var editor = new TransformChunkEditor(Services.GetRequiredService<ITransformProvider>(), Services.GetRequiredService<IClock>());
             string sid = WindowsIdentity.GetCurrent().User!.Value;
             surface = new SurfacePipeServer(SurfacePipeServer.NameFor(sid), () => new SurfaceEndpoint(host, editor), SurfaceTrace);

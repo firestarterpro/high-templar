@@ -17,6 +17,8 @@ public sealed record TargetInfo
     public bool IsElevated { get; init; }
     public bool SelfElevated { get; init; }
     public bool IsProtectedField { get; init; }
+    /// <summary>The destination could be a password field (a browser or Electron control) but UI Automation could not say. Treated as not safe to type into.</summary>
+    public bool ProtectionUnverified { get; init; }
     public bool SupportsUiaValue { get; init; }
     public bool IsHighTemplar { get; init; }
     public bool UserSelectedOther { get; init; }
@@ -41,12 +43,16 @@ public static class TargetEvaluator
         if (current.IsHighTemplar) return ReasonCode.HighTemplarTookFocus;
         if (current.UserSelectedOther) return ReasonCode.UserSelectedOtherTarget;
         if (current.IsElevated && !current.SelfElevated) return ReasonCode.TargetElevated;
+        if (current.ProtectionUnverified) return ReasonCode.TargetProtectionUnverified;
         if (!current.Supported) return ReasonCode.TargetUnsupported;
         if (current.WindowHandle != captured.WindowHandle || current.ProcessId != captured.ProcessId) return ReasonCode.TargetWindowChanged;
         if (captured.ControlKey.Length > 0 && current.ControlKey.Length > 0 && captured.ControlKey != current.ControlKey)
             return ReasonCode.TargetControlChanged;
         return ReasonCode.None;
     }
+
+    /// <summary>Conditions where no keystrokes are sent but the text stays recoverable on the clipboard (copy-only), instead of being held.</summary>
+    public static bool IsDegradable(ReasonCode reason) => reason is ReasonCode.TargetElevated or ReasonCode.TargetUnsupported or ReasonCode.TargetProtectionUnverified;
 
     public static string Explain(ReasonCode reason) => reason switch
     {
@@ -58,6 +64,7 @@ public static class TargetEvaluator
         ReasonCode.TargetProtectedField => "The destination is a password or protected field. Nothing is inserted there.",
         ReasonCode.HighTemplarTookFocus => "High Templar itself has focus. Nothing is inserted until a destination is chosen.",
         ReasonCode.TargetUnsupported => "This kind of destination is not supported for insertion.",
+        ReasonCode.TargetProtectionUnverified => "Windows could not confirm that this field is not a password field, so nothing was typed. The text is on the clipboard.",
         ReasonCode.UserSelectedOtherTarget => "You chose a different destination than the one dictation started in.",
         _ => reason.ToString()
     };

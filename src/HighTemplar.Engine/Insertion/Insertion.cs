@@ -56,6 +56,8 @@ public static class InsertionPlanner
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.CopiedOnly, false, "Copy only: no input is issued.");
         if (target.IsElevated && !target.SelfElevated)
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetElevated, false, TargetEvaluator.Explain(ReasonCode.TargetElevated));
+        if (target.ProtectionUnverified)
+            return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetProtectionUnverified, false, TargetEvaluator.Explain(ReasonCode.TargetProtectionUnverified));
         if (!target.Supported)
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetUnsupported, false, TargetEvaluator.Explain(ReasonCode.TargetUnsupported));
 

@@ -65,7 +65,7 @@ How High Templar finds semantic boundaries (scoring, weights, heuristics) is an 
 2. **Ordering.** Chunks are a gap-free, non-overlapping, ordered cover of the text (whitespace between chunks may be trimmed for display).
 3. **Stable identity per text version.** `textRef = {transcriptId, field, version}` where `field` is `raw`, `transformed` or `derived:<id>` and `version` is an opaque token that changes whenever the text changes. `chunkId` is opaque and stable for that `textRef`. A chunker change on the server may produce new chunk ids for the same text, which surfaces handle like any `stale_selection`.
 4. **Ranges.** Each chunk carries `start` and `length` (UTF-16 offsets into that exact text version) for display and diagnostics. Intents identify chunks by `chunkId` only; High Templar never trusts offsets sent by a surface.
-5. **Bounded display text.** A chunk's `text` fits `maxCharsPerTile` and `maxLines` from `hello`. A literal longer than a tile (path, URL) is never split mid-literal; it gets its own chunk with `display` truncated and `truncated: true`.
+5. **Bounded display text.** A chunk's `text` fits `maxCharsPerTile` from `hello` and contains no line breaks (runs of whitespace, newlines included, become one space); the surface wraps it within its own `maxLines`. The server never cuts a surrogate pair. A literal longer than a tile (path, URL) is never split mid-literal; it gets its own chunk with `display` truncated and `truncated: true`.
 6. **Continuation metadata.** Each lens response reports `pageIndex`, `pageCount`, `chunkCount`, `hasPrevious`, `hasNext`, and per cell `continuesFromPrevious` / `continuesToNext` when a sentence crosses a cell boundary.
 
 ### 5.2 Lens view
@@ -111,6 +111,7 @@ Subscribe with `view.subscribe {view, params}`, unsubscribe with `view.unsubscri
 `view.subscribe` for any view answers with the current snapshot as the response body, and every later change arrives as `view.changed {view, body}` with the full new snapshot (only when the content changed). A view the host cannot fill yet answers `{"available": false}`.
 
 - `service`: `{available, contract:{major,minor}, serverVersion}`
+- Mode ids are **numbers** in `modes[].id` and `session.mode`. `mode.select {mode}` accepts that number, the same number as text, or the mode name (case-insensitive); an unknown mode answers `bad_request`.
 - `session`: `{state: idle|arming|listening|processing|inserted|failed, mode (int id), modeLabel, armedMode (null in v1), activeTranscriptId, target (label), provider, clipboardPolicy, lastInsertion, failureReason (null or reason code name), privacyBlank}`
 - `modes`: `{modes:[{id (int), label, tier: core|oneshot, slot, current}]}`
 - `takes` (sensitive): `{takes:[{id, slot, captured, mode, transform, insertion, target, preview}]}`; `preview` is at most 24 characters and empty when privacy blank is on.
@@ -141,13 +142,24 @@ Added in v1:
 
 Not in v1 (deferred by owner decision): `prefix.lock`, `clipboard.allowOnce`. Clipboard behaviour is owned by High Templar's insertion and clipboard policy; surfaces only display it. Reserved for v2 (requires a transcript revision model): `selection.replace.propose`, `selection.replace.confirm` (confirmation in Command Center only).
 
+### 7.1 What is implemented, and how a host answer maps to a response (2026-12-05)
+
+- Implemented by High Templar: the surface intents listed in `hello.intents`, which include `transcript.select {id}` (the lens and `session.activeTranscriptId` follow the picked take until the next take finishes) and `transcript.transform {id, mode}` (re-runs the rewrite for that take; a failure keeps the previous text and answers `unavailable`).
+- **Not implemented:** `record.hold.start`, `record.hold.stop` (capability `record.hold` is `false`; the intents answer `unsupported`), `mode.arm`, `pack.set` (capability `false`). `selection.highlight` answers `unavailable`, never a silent success.
+- A host action that did not happen answers `{"ok":false,"code":...}`: `not_found` (unknown id), `bad_request` (missing or invalid field), `protected_target`, `unavailable`. `transcript.copy` and `transcript.insert` answer `ok:true` only when the outcome is `Confirmed`, `Unconfirmed` or `CopiedOnly`; `Held`, `Refused` and `Failed` answer `ok:false` with the outcome in the body.
+- **Insertion safety.** A destination is never typed into when it is a protected field (`protected_target`), and also when High Templar could not establish that it is *not* one (a browser or Electron field that UI Automation did not answer for): that take is copied only, reason `TargetProtectionUnverified`.
+
 ## 8. Events
 
 `view.changed`, `selection.changed`, `toast {text, severity: info|warn|error, ttlMs}` (short status text the surface may overlay; never transcript text), `insertion.result {outcome, reason}`, `failure {code}`, `service.stopping`. All are emitted by the implementation: toast and failure when a take ends in a notice or failure, `service.stopping` when the app quits. `hello.intents` lists both the surface intents and the host intents (`record.toggle`, `mode.list`, `mode.select`, `mode.step`, `transcript.recent.list`, `transcript.copy`, `transcript.insert`, `app.open`, `logs.open`).
+
+## 10. Conformance fixtures
+
+`docs/contracts/fixtures/view.<name>.json` are the snapshots the real host publishes, with synthetic text only (ids, versions and chunk ids normalised). High Templar's tests regenerate them (`HT_UPDATE_FIXTURES=1`) and fail when the host drifts from them; Logi Cool J keeps a copy under `v2/tests/LogiCoolJ.Surface.Tests/fixtures/high-templar` and its parser tests read it. A contract change updates the fixtures, the doc and both parsers in the same pair of commits.
 
 ## 9. Privacy rules (binding on both sides)
 
 - Transcript text may cross the pipe only in `takes.preview` and `lens` cells, always with `sensitive: true`.
 - It must not be written to: either side's logs, High Templar diagnostics, the Logi plugin service (draw text into bitmaps; keep command display names generic), telemetry, crash dumps, repository files, or hardware evidence captures unless the owner authorizes a specific test. Tests and fixtures use synthetic text.
-- Protected or password targets: previews and lens cells show `•••`.
+- Protected or password targets (a take dictated at, or refused for, a protected field): `takes.preview` and lens cells show `•••`.
 - A High Templar setting **privacy blank** sends metadata only (no text) to all surfaces, for screen sharing.

@@ -57,11 +57,14 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         if (hwnd == 0) return new() { WindowExists = false, Supported = false };
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         string name = "";
-        try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
+        try { using var proc = Process.GetProcessById((int)pid); name = proc.ProcessName.ToLowerInvariant(); } catch { }
         var profile = AppProfiles.Find(name, profiles);
         var (control, isPassword) = FocusedControl(hwnd);
-        // UIA reads the system-wide focused element, which is only this window's when it is in front.
-        var ev = pid == ownProcessId || hwnd != Native.GetForegroundWindow() ? null : uia?.ReadFocused();
+        // UIA reads the system-wide focused element, which is only this window's when it is in front (and never our own).
+        bool uiaApplicable = pid != ownProcessId && hwnd == Native.GetForegroundWindow();
+        var ev = uiaApplicable ? ReadUiaBounded() : null;
+        var cls = profile?.Class ?? ControlHeuristics.ClassifyWindow(TopClass(hwnd));
+        var (isProtected, unverified) = ControlHeuristics.ResolveProtection(cls, isPassword, control.Length > 0, ev, uiaApplicable);
         return new()
         {
             WindowHandle = hwnd,
@@ -69,14 +72,27 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             ProcessName = name,
             AppLabel = name,
             WindowTitle = Title(hwnd),
-            Class = profile?.Class ?? ControlHeuristics.ClassifyWindow(TopClass(hwnd)),
+            Class = cls,
             IsElevated = IsElevated((int)pid),
             SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
             ControlKey = control,
-            IsProtectedField = isPassword || ev is { Known: true, IsPassword: true },
+            IsProtectedField = isProtected,
+            ProtectionUnverified = unverified,
             SupportsUiaValue = ev is { Known: true, SupportsValueWrite: true },
             IsHighTemplar = pid == ownProcessId,
         };
+    }
+
+    /// <summary>A hung UI Automation provider (a busy browser) must not hang the coordinator in the Inserting state: no answer within 1.5 s is "unknown".</summary>
+    UiaEvidence? ReadUiaBounded()
+    {
+        if (uia is null) return null;
+        try
+        {
+            var task = Task.Run(uia.ReadFocused);
+            return task.Wait(1500) ? task.Result : new UiaEvidence(false, false, false, "");
+        }
+        catch (Exception) { return new UiaEvidence(false, false, false, ""); }
     }
 
     /// <summary>

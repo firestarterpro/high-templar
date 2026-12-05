@@ -1,0 +1,24 @@
+{
+  "takes": [
+    {
+      "id": "<guid>",
+      "slot": 1,
+      "captured": "2026-12-05T12:02:00+00:00",
+      "mode": 1,
+      "transform": "Succeeded",
+      "insertion": "NotAttempted",
+      "target": "notepad",
+      "preview": "Synthetic second take f\u2026"
+    },
+    {
+      "id": "<guid>",
+      "slot": 2,
+      "captured": "2026-12-05T12:01:00+00:00",
+      "mode": 1,
+      "transform": "NotAttempted",
+      "insertion": "Unconfirmed",
+      "target": "notepad",
+      "preview": "Synthetic first take. I\u2026"
+    }
+  ]
+}

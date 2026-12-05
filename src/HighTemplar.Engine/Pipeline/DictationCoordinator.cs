@@ -27,7 +27,11 @@ public sealed class DictationCoordinator
         public volatile bool Draining;
         public ReasonCode EndReason;
         public Guid? LogiCommandId;
-        public Task<SessionResult> Run = Task.FromResult<SessionResult>(null!);
+        /// <summary>
+        /// Completes exactly once, after the session has ended and <see cref="SessionEnded"/> was raised: from <c>RunAsync</c> for a session that
+        /// listened, or from <c>Abort</c> for one that never got past arming. Stop and cancel wait on this, never on a placeholder.
+        /// </summary>
+        public readonly TaskCompletionSource<SessionResult> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     readonly IAudioSource audio;
@@ -47,6 +51,13 @@ public sealed class DictationCoordinator
     Session? session;
     Guid? currentTake;
 
+    /// <summary>
+    /// The take being processed right now (transcribing, rewriting or inserting), or null between takes. Control surfaces use it to
+    /// tell "this text is the one being worked on" from "this is some older take".
+    /// </summary>
+    public Guid? CurrentTakeId { get { lock (gate) return currentTake; } }
+    void SetCurrentTake(Guid? id) { lock (gate) currentTake = id; }
+
     public DictationCoordinator(IAudioSource audio, ITranscriptionProvider transcription, ModePipeline pipeline,
         ITranscriptStore store, ITargetService targets, IInsertionService insertion, ISettingsSource settings,
         IModeResolver modes, IDiagnostics diagnostics, IClock clock, RetryPolicy retry, IUsageMeter? meter = null, IOfflineTranscriber? offline = null)
@@ -59,7 +70,7 @@ public sealed class DictationCoordinator
         Machine.Changed += c => Emit(new DiagnosticEvent
         {
             Kind = DiagnosticKind.StateChanged, FromState = c.From, ToState = c.To, Reason = c.Reason,
-            TakeId = currentTake, SessionId = session?.Id ?? Guid.Empty
+            TakeId = CurrentTakeId, SessionId = ActiveSessionId
         });
     }
 
@@ -68,6 +79,7 @@ public sealed class DictationCoordinator
     public IInsertionTransactionLog? TransactionLog { get; init; }
     public bool IsActive { get { lock (gate) return session is not null; } }
     public RecordingStyle? ActiveStyle { get { lock (gate) return session?.Style; } }
+    Guid ActiveSessionId { get { lock (gate) return session?.Id ?? Guid.Empty; } }
     public event Action<TakeResult>? TakeCompleted;
     public event Action<SessionResult>? SessionEnded;
 
@@ -98,6 +110,9 @@ public sealed class DictationCoordinator
             if (session is not null) return Result<Guid>.Fail(ReasonCode.AlreadyRunning, "A dictation session is already running.");
             session = s = new Session { Capture = null!, Style = style, LogiCommandId = logiCommandId };
         }
+        // A stop or cancel that arrives while the target and microphone are still being opened ends the start cleanly instead of being
+        // ignored (and returning no result) until the microphone is already live.
+        using var arm = CancellationTokenSource.CreateLinkedTokenSource(ct, s.Stop.Token, s.Cancel.Token);
         try
         {
             s.Settings = settings.Current;
@@ -105,17 +120,25 @@ public sealed class DictationCoordinator
             Machine.Transition(DictationState.Arming);
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionStarted, SessionId = s.Id, Style = style, LogiCommandId = logiCommandId });
 
-            try { s.Target = await targets.CaptureAsync(ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+            try { s.Target = await targets.CaptureAsync(arm.Token); }
+            catch (OperationCanceledException) when (arm.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
             catch (Exception) { s.Target = new TargetInfo { Class = TargetClass.Unknown }; }
 
-            try { s.Capture = await audio.OpenAsync(s.Settings.InputDevice, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+            try { s.Capture = await audio.OpenAsync(s.Settings.InputDevice, arm.Token); }
+            catch (OperationCanceledException) when (arm.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
             catch (AudioException e) { return Abort(s, e.Reason, e.Message, DictationState.Failed); }
             catch (Exception e) { return Abort(s, ReasonCode.AudioDeviceUnavailable, e.Message, DictationState.Failed); }
 
+            if (arm.IsCancellationRequested)
+            {
+                // The open finished at the same moment as the stop or cancel: release the microphone, never enter Listening.
+                try { await s.Capture.DisposeAsync(); } catch (Exception) { }
+                s.Capture = null!;
+                return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle);
+            }
+
             Machine.Transition(DictationState.Listening);
-            s.Run = Task.Run(() => RunAsync(s));
+            _ = Task.Run(() => RunAsync(s));
             return Result<Guid>.Success(s.Id);
         }
         catch (Exception)
@@ -126,11 +149,19 @@ public sealed class DictationCoordinator
         }
     }
 
+    /// <summary>
+    /// Ends a session that never reached Listening. It still ends like any other: the state machine settles, subscribers receive
+    /// <see cref="SessionEnded"/> with an empty take list and the reason (so a HUD can say why), and anyone waiting in stop or cancel is released.
+    /// </summary>
     Result<Guid> Abort(Session s, ReasonCode reason, string message, DictationState state)
     {
         Machine.TryTransition(state, reason);
-        lock (gate) session = null;
-        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Reason = reason });
+        lock (gate) { if (ReferenceEquals(session, s)) session = null; }
+        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = reason, LogiCommandId = s.LogiCommandId });
+        var result = new SessionResult(s.Id, s.Style, reason, []);
+        if (s.Done.Task.IsCompleted) return Result<Guid>.Fail(reason, message);
+        Raise(SessionEnded, result);
+        s.Done.TrySetResult(result);
         return Result<Guid>.Fail(reason, message);
     }
 
@@ -141,7 +172,7 @@ public sealed class DictationCoordinator
         lock (gate) s = session;
         if (s is null) return null;
         s.Stop.Cancel();
-        return await s.Run;
+        return await s.Done.Task;
     }
 
     /// <summary>Discard unprocessed audio and cancel in-flight provider calls. Transcripts already stored are kept.</summary>
@@ -152,34 +183,44 @@ public sealed class DictationCoordinator
         if (s is null) return null;
         s.EndReason = ReasonCode.Cancelled;
         s.Cancel.Cancel();
-        return await s.Run;
+        return await s.Done.Task;
     }
 
     async Task<SessionResult> RunAsync(Session s)
     {
+        SessionResult? result = null;
         try
         {
-            var pump = PumpAsync(s);
-            var process = ProcessAsync(s);
-            try { await Task.WhenAll(pump, process); }
-            catch (Exception) { if (s.EndReason == ReasonCode.None) s.EndReason = ReasonCode.InternalError; }
+            try
+            {
+                var pump = PumpAsync(s);
+                var process = ProcessAsync(s);
+                try { await Task.WhenAll(pump, process); }
+                catch (Exception) { if (s.EndReason == ReasonCode.None) s.EndReason = ReasonCode.InternalError; }
+            }
+            finally
+            {
+                try { await s.Capture.DisposeAsync(); } catch (Exception) { }
+            }
+            if (s.EndReason == ReasonCode.None && s.Takes.Count == 0) s.EndReason = ReasonCode.NoSpeechDetected;
+
+            if (s.EndReason == ReasonCode.Cancelled) Machine.TryTransition(DictationState.Idle, ReasonCode.Cancelled);
+            else if (Machine.State is DictationState.Listening) Machine.TryTransition(DictationState.Idle, s.EndReason);
+            else if (s.EndReason is ReasonCode.AudioDeviceUnavailable) Machine.TryTransition(DictationState.Failed, s.EndReason);
+            SetCurrentTake(null);
+
+            result = new SessionResult(s.Id, s.Style, s.EndReason, s.Takes.ToArray());
+            lock (gate) session = null;
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = s.EndReason, LogiCommandId = s.LogiCommandId });
+            Raise(SessionEnded, result);
+            return result;
         }
         finally
         {
-            try { await s.Capture.DisposeAsync(); } catch (Exception) { }
+            // Whatever happened above, release the session and everyone waiting in stop or cancel exactly once.
+            lock (gate) { if (ReferenceEquals(session, s)) session = null; }
+            s.Done.TrySetResult(result ?? new SessionResult(s.Id, s.Style, ReasonCode.InternalError, s.Takes.ToArray()));
         }
-        if (s.EndReason == ReasonCode.None && s.Takes.Count == 0) s.EndReason = ReasonCode.NoSpeechDetected;
-
-        if (s.EndReason == ReasonCode.Cancelled) Machine.TryTransition(DictationState.Idle, ReasonCode.Cancelled);
-        else if (Machine.State is DictationState.Listening) Machine.TryTransition(DictationState.Idle, s.EndReason);
-        else if (s.EndReason is ReasonCode.AudioDeviceUnavailable) Machine.TryTransition(DictationState.Failed, s.EndReason);
-        currentTake = null;
-
-        var result = new SessionResult(s.Id, s.Style, s.EndReason, s.Takes.ToArray());
-        lock (gate) session = null;
-        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = s.EndReason, LogiCommandId = s.LogiCommandId });
-        Raise(SessionEnded, result);
-        return result;
     }
 
     async Task PumpAsync(Session s)
@@ -247,7 +288,7 @@ public sealed class DictationCoordinator
 
     async Task<TakeResult> ProcessSegmentAsync(Session s, SpeechSegment segment)
     {
-        Guid takeId = Guid.NewGuid(); currentTake = takeId;
+        Guid takeId = Guid.NewGuid(); SetCurrentTake(takeId);
         var started = clock.UtcNow;
         var ct = s.Cancel.Token;
         int retries = 0;
@@ -283,20 +324,41 @@ public sealed class DictationCoordinator
             RetryOutcome<string> stt;
             var sttProvider = transcription.Id;
             bool fellBack = false;
+            bool cloud = transcription.Id != ProviderId.OfflineWhisper;
             try
             {
-                stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
-                meter.RecordSpeech(stt.Attempts, segment.DurationMs / 1000.0 * stt.Attempts, stt.Reason == ReasonCode.ProviderRateLimited);
-                // Offline fallback: only when the cloud is rate limited or unreachable, never in parallel with it.
-                if (!stt.Ok && offline is { IsAvailable: true } && transcription.Id != ProviderId.OfflineWhisper
-                    && stt.Reason is ReasonCode.ProviderRateLimited or ReasonCode.ProviderTimeout or ReasonCode.ProviderUnavailable or ReasonCode.ProviderNetwork)
+                if (cloud && meter.Snapshot(cfg.Caps).AudioFraction >= 1)
                 {
-                    var cloudReason = stt.Reason;
-                    int cloudRetries = stt.Retries;
-                    var local = await retry.ExecuteAsync(c => offline.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
-                    if (local.Ok) { stt = local with { Attempts = local.Attempts + cloudRetries + 1 }; sttProvider = ProviderId.OfflineWhisper; fellBack = true; }
-                    Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = ProviderId.OfflineWhisper,
-                        RetryCount = local.Retries, Reason = cloudReason, UsedFallback = true });
+                    // The daily audio cap is checked BEFORE the provider is called. Offline Whisper is never capped, so it takes the take when
+                    // it can; otherwise the take fails with the cap reason and the cloud is not contacted at all.
+                    if (offline is { IsAvailable: true })
+                    {
+                        stt = await retry.ExecuteAsync(c => offline.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                        sttProvider = ProviderId.OfflineWhisper; fellBack = stt.Ok;
+                        Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = ProviderId.OfflineWhisper,
+                            RetryCount = stt.Retries, Reason = ReasonCode.DailyCapReached, UsedFallback = true });
+                    }
+                    else stt = new(false, default, ReasonCode.DailyCapReached, "The daily audio cap is reached.", 0);
+                }
+                else
+                {
+                    stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                    // Only a successful cloud call is usage: a failed or rate-limited attempt returned no audio minutes, and an offline
+                    // transcription never touches the cloud cap. The rate-limit hit is still counted so the owner can see it.
+                    bool rateLimited = stt.Reason == ReasonCode.ProviderRateLimited;
+                    if (cloud && (stt.Ok || rateLimited))
+                        meter.RecordSpeech(stt.Ok ? 1 : 0, stt.Ok ? segment.DurationMs / 1000.0 : 0, rateLimited);
+                    // Offline fallback: only when the cloud is rate limited or unreachable, never in parallel with it.
+                    if (!stt.Ok && offline is { IsAvailable: true } && cloud
+                        && stt.Reason is ReasonCode.ProviderRateLimited or ReasonCode.ProviderTimeout or ReasonCode.ProviderUnavailable or ReasonCode.ProviderNetwork)
+                    {
+                        var cloudReason = stt.Reason;
+                        int cloudRetries = stt.Retries;
+                        var local = await retry.ExecuteAsync(c => offline.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                        if (local.Ok) { stt = local with { Attempts = local.Attempts + cloudRetries + 1 }; sttProvider = ProviderId.OfflineWhisper; fellBack = true; }
+                        Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = ProviderId.OfflineWhisper,
+                            RetryCount = local.Retries, Reason = cloudReason, UsedFallback = true });
+                    }
                 }
             }
             finally { Array.Clear(wav); }
@@ -318,7 +380,9 @@ public sealed class DictationCoordinator
             var transcript = new Transcript
             {
                 Id = Guid.NewGuid(), TakeId = takeId, Captured = clock.UtcNow, RawText = raw, Mode = mode,
-                Provider = sttProvider, TargetApp = s.Target.AppLabel, HeardText = routed is null ? null : heard
+                Provider = sttProvider, TargetApp = s.Target.AppLabel, HeardText = routed is null ? null : heard,
+                // Sticky from the first save: the take is masked everywhere before any insertion result exists.
+                ProtectedDestination = s.Target.IsProtectedField
             };
             try { await store.SaveAsync(transcript, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -330,7 +394,10 @@ public sealed class DictationCoordinator
 
             // 4. Optional rewrite. A failure keeps the raw transcript untouched.
             Machine.Transition(DictationState.Transforming);
-            var rewrite = await pipeline.RunAsync(new ModeRequest(raw, mode, s.Target, cfg, s.Id, takeId), ct);
+            // Words dictated into a password or protected field are never sent to a rewrite provider (the audio itself already had to be transcribed).
+            var rewrite = s.Target.IsProtectedField
+                ? new ModeOutcome(TransformOutcome.Skipped, null, ReasonCode.None, 0, ProviderId.None, ModeCatalog.Get(mode).Mode, ContextPack.Empty)
+                : await pipeline.RunAsync(new ModeRequest(raw, mode, s.Target, cfg, s.Id, takeId), ct);
             retries += rewrite.Retries;
             transcript = transcript with { Mode = rewrite.EffectiveMode, Transform = rewrite.Outcome, TransformReason = rewrite.Reason,
                 TransformedText = rewrite.Outcome == TransformOutcome.Succeeded ? rewrite.Text : null, TransformProvider = rewrite.By };
@@ -346,6 +413,15 @@ public sealed class DictationCoordinator
                     return await Hold(s, transcript, ReasonCode.HeldForReview, ct, Finish);
                 case InsertPreference.InsertTransformed when transformFailed:
                     return await Hold(s, transcript, ReasonCode.TransformFailed, ct, Finish);
+                case InsertPreference.CopyOnly when s.Target.IsProtectedField:
+                {
+                    // Copy-only must not put a password-field dictation on the clipboard either: the planner refuses protected fields under every policy.
+                    Machine.Transition(DictationState.Inserting);
+                    var refusedCopy = new InsertionResult(InsertionOutcome.Refused, ReasonCode.TargetProtectedField, InsertionStrategy.None);
+                    transcript = await Update(s, transcript with { LastInsertion = Record(refusedCopy) }, ct);
+                    LogTransaction(takeId, s.Target, transcript.BestText, refusedCopy, isProtected: true);
+                    return Finish(TakeOutcome.Held, ReasonCode.TargetProtectedField, transcript, refusedCopy.Outcome);
+                }
                 case InsertPreference.CopyOnly:
                 {
                     Machine.Transition(DictationState.Inserting);
@@ -366,11 +442,13 @@ public sealed class DictationCoordinator
             var check = TargetEvaluator.Evaluate(s.Target, observed);
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.TargetCheck, SessionId = s.Id, TakeId = takeId, Reason = check, TargetClass = observed.Class });
             bool degradable = TargetEvaluator.IsDegradable(check); // service falls back to copy-only
+            bool protectedTarget = check == ReasonCode.TargetProtectedField || observed.IsProtectedField || s.Target.IsProtectedField;
+            if (protectedTarget && !transcript.ProtectedDestination) transcript = transcript with { ProtectedDestination = true };
             if (check != ReasonCode.None && !degradable)
             {
                 var refused = new InsertionResult(check == ReasonCode.TargetProtectedField ? InsertionOutcome.Refused : InsertionOutcome.Held, check, InsertionStrategy.None);
                 transcript = await Update(s, transcript with { LastInsertion = Record(refused) }, ct);
-                LogTransaction(takeId, observed, transcript.BestText, refused);
+                LogTransaction(takeId, observed, transcript.BestText, refused, protectedTarget);
                 return Finish(TakeOutcome.Held, check, transcript, refused.Outcome);
             }
 
@@ -380,8 +458,9 @@ public sealed class DictationCoordinator
             catch (Exception) { result = new(InsertionOutcome.Failed, ReasonCode.InsertionFailed, InsertionStrategy.None); }
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.InsertionResult, SessionId = s.Id, TakeId = takeId, Insertion = result.Outcome,
                 Strategy = result.Strategy, Reason = result.Reason, ClipboardReason = result.ClipboardReason, TargetClass = observed.Class });
+            if (result.Reason == ReasonCode.TargetProtectedField) { protectedTarget = true; if (!transcript.ProtectedDestination) transcript = transcript with { ProtectedDestination = true }; }
             transcript = await Update(s, transcript with { LastInsertion = Record(result) }, ct);
-            LogTransaction(takeId, observed, transcript.BestText, result);
+            LogTransaction(takeId, observed, transcript.BestText, result, protectedTarget);
 
             return result.Outcome switch
             {
@@ -403,8 +482,13 @@ public sealed class DictationCoordinator
         }
     }
 
-    void LogTransaction(Guid takeId, TargetInfo target, string text, InsertionResult r)
+    /// <summary>
+    /// Records an insertion attempt for the recovery screen. For a protected destination the dictated words are never kept in the log
+    /// (empty intended and recovery text): the transcript store holds them, masked by its sticky protected flag.
+    /// </summary>
+    void LogTransaction(Guid takeId, TargetInfo target, string text, InsertionResult r, bool isProtected)
     {
+        if (isProtected) text = "";
         try { TransactionLog?.Add(new InsertionTransaction(takeId, target, text, r.Strategy, r.Outcome, r.Reason, text)); }
         catch (Exception) { /* the log must never break dictation */ }
     }

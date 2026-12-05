@@ -38,8 +38,10 @@ public static class TargetEvaluator
 {
     public static ReasonCode Evaluate(TargetInfo captured, TargetInfo current)
     {
-        if (!current.WindowExists) return ReasonCode.TargetClosed;
+        // Protection wins over every other condition, including a closed window: a captured password field whose dialog has since closed
+        // (or whose observation failed) is still a protected destination, and must be reported and masked as one.
         if (current.IsProtectedField || captured.IsProtectedField) return ReasonCode.TargetProtectedField;
+        if (!current.WindowExists) return ReasonCode.TargetClosed;
         if (current.IsHighTemplar) return ReasonCode.HighTemplarTookFocus;
         if (current.UserSelectedOther) return ReasonCode.UserSelectedOtherTarget;
         if (current.IsElevated && !current.SelfElevated) return ReasonCode.TargetElevated;

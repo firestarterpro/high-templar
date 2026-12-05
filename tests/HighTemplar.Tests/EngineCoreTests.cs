@@ -255,12 +255,12 @@ public class RetryTests
     }
 
     [Fact]
-    public async Task Retry_after_is_honored_but_capped()
+    public async Task Retry_after_is_honored_up_to_the_cap()
     {
         var clock = new FakeClock();
         int calls = 0;
         await new RetryPolicy(clock, new RetryOptions { MaxAttempts = 3 }).ExecuteAsync<string>(
-            _ => ++calls == 1 ? throw ProviderErrors.FromHttpStatus(429, TimeSpan.FromSeconds(2)) : calls == 2 ? throw ProviderErrors.FromHttpStatus(429, TimeSpan.FromMinutes(5)) : Task.FromResult("ok"), default);
+            _ => ++calls == 1 ? throw ProviderErrors.FromHttpStatus(429, TimeSpan.FromSeconds(2)) : calls == 2 ? throw ProviderErrors.FromHttpStatus(429, TimeSpan.FromSeconds(4)) : Task.FromResult("ok"), default);
         Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)], clock.Delays);
     }
 

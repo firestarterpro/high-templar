@@ -9,6 +9,15 @@ public readonly record struct TextRef(Guid TranscriptId, string Field, string Ve
     public const string Raw = "raw", Transformed = "transformed";
     public static string VersionOf(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..8].ToLowerInvariant();
     public static TextRef For(Guid id, string field, string text) => new(id, field, VersionOf(text));
+
+    // A protected text's version (and the chunk ids derived from it) must not be a guessable hash of the words: a short dictated password
+    // would be recoverable offline from the 32-bit unsalted digest that goes out on the pipe. A per-process secret keeps the version stable
+    // for stale-selection checks within this run and meaningless outside it.
+    static readonly byte[] ProtectedKey = RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>Like <see cref="For"/>, but the version is keyed with a per-process secret so it reveals nothing about the text.</summary>
+    public static TextRef ForProtected(Guid id, string field, string text) =>
+        new(id, field, Convert.ToHexString(HMACSHA256.HashData(ProtectedKey, Encoding.UTF8.GetBytes(text)))[..8].ToLowerInvariant());
 }
 
 /// <summary>What the surface can draw, from its <c>hello</c>.</summary>
@@ -138,7 +147,7 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 {
     string text = "";
     TextRef current;
-    bool live;
+    bool live, isProtected;
     IReadOnlyList<Chunk> chunks = [];
     int anchor = -1, active = -1, page;
 
@@ -147,15 +156,25 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
     public string Text => text;
     public int ChunkCount => chunks.Count;
     public bool HasText => chunks.Count > 0;
+    /// <summary>The loaded text is still being worked on (see contract section 5.2).</summary>
+    public bool Live => live;
+    /// <summary>
+    /// The loaded text belongs to a password or protected destination. Bound to the text at <see cref="Load"/> (or <see cref="SetFlags"/>),
+    /// never looked up again from the host later, so the words and the flag that masks them can never come from two different takes.
+    /// </summary>
+    public bool Protected => isProtected;
+
+    /// <summary>Changes the attributes of the text already loaded without touching the chunks, the selection or the page.</summary>
+    public void SetFlags(bool isLive, bool protectedText) { live = isLive; isProtected = protectedText; }
 
     /// <summary>Load a text version. Returns true when an existing selection was carried across a version change.</summary>
-    public bool Load(TextRef r, string newText, bool isLive)
+    public bool Load(TextRef r, string newText, bool isLive, bool protectedText = false)
     {
         // A selection is carried across versions of the SAME transcript (raw to transformed). A different transcript starts at its first chunk.
         bool sameTranscript = current != default && current.TranscriptId == r.TranscriptId;
         int carryOffset = sameTranscript && active >= 0 && active < chunks.Count ? chunks[active].Start : -1;
         bool changed = sameTranscript && current.Version != r.Version;
-        current = r; text = newText; live = isLive;
+        current = r; text = newText; live = isLive; isProtected = protectedText;
         chunks = StormChunker.Chunk(newText, r.Version, Metrics);
         if (chunks.Count == 0) { anchor = active = -1; page = 0; return false; }
         if (!sameTranscript) { anchor = active = 0; page = 0; return false; }
@@ -182,8 +201,10 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 
     public int PageCount => chunks.Count == 0 ? 0 : (chunks.Count + Metrics.PageSize - 1) / Metrics.PageSize;
 
-    public LensPage Page(bool privacyBlank, bool protectedTarget)
+    /// <summary>One page of cells. Text is masked when privacy blank is on, when the loaded text is protected, or when the caller says so (never less masked).</summary>
+    public LensPage Page(bool privacyBlank, bool protectedTarget = false)
     {
+        protectedTarget |= isProtected;
         int size = Metrics.PageSize, first = page * size;
         int lo = active >= 0 ? Math.Min(anchor, active) : -1, hi = active >= 0 ? Math.Max(anchor, active) : -1;
         var cells = new List<LensCell>();

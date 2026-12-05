@@ -52,7 +52,7 @@ public sealed class HostRig : IDisposable
 public class SurfaceHostAdapterTests
 {
     [Fact]
-    public void A_take_dictated_at_a_protected_field_shows_bullets_in_previews_and_lens_cells()
+    public async Task A_take_dictated_at_a_protected_field_shows_bullets_in_previews_and_lens_cells()
     {
         using var rig = new HostRig(seed: _ => [HostRig.Take("synthetic secret words here", 1, last: new(InsertionOutcome.Refused, ReasonCode.TargetProtectedField, InsertionStrategy.None, DateTimeOffset.UnixEpoch))]);
         var takes = rig.Host.ViewSnapshot("takes")!["takes"]!.AsArray();
@@ -60,8 +60,8 @@ public class SurfaceHostAdapterTests
         var active = rig.Host.Active()!;
         Assert.True(active.Protected);
         var ep = new SurfaceEndpoint(rig.Host, new UnavailableChunkEditor());
-        ep.HandleAsync(new(1, "req", "h", "hello", false, new JsonObject { ["contract"] = new JsonObject { ["major"] = 1 } }), default).GetAwaiter().GetResult();
-        var lens = ep.HandleAsync(new(1, "req", "l", "view.subscribe", false, new JsonObject { ["view"] = "lens" }), default).GetAwaiter().GetResult();
+        await ep.HandleAsync(new(1, "req", "h", "hello", false, new JsonObject { ["contract"] = new JsonObject { ["major"] = 1 } }), default);
+        var lens = await ep.HandleAsync(new(1, "req", "l", "view.subscribe", false, new JsonObject { ["view"] = "lens" }), default);
         var cell = lens.Body!["cells"]![0]!;
         Assert.Equal("•••", cell["text"]!.GetValue<string>());
         Assert.DoesNotContain("synthetic", lens.Body.ToJsonString());
@@ -77,7 +77,9 @@ public class SurfaceHostAdapterTests
         rig.Machine.Transition(DictationState.Transcribing);
         Assert.False(rig.Host.Active()!.Live);
         rig.Machine.Transition(DictationState.Transforming);
-        Assert.True(rig.Host.Active()!.Live);
+        // Live now follows the take id the coordinator is processing, not the global state. Hand-driving the machine names no current take,
+        // so the earlier finished take is not live (the end-to-end case is in Pass2EngineLiveTests).
+        Assert.False(rig.Host.Active()!.Live);
     }
 
     sealed class GatedStore : ITranscriptStore

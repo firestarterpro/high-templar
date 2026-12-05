@@ -36,7 +36,12 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
         this.transcripts = transcripts;
         this.dictation = dictation; this.recent = recent; this.store = store; this.meter = meter; this.settings = settings;
         this.insertion = insertion; this.targets = targets; this.clock = clock; this.openApp = openApp; this.openLogs = openLogs;
-        dictation.StateChanged += _ => Changed?.Invoke();
+        dictation.StateChanged += c =>
+        {
+            // A take's raw text is already durable when it enters Transforming: load it now so the surface shows it (live) instead of the previous take.
+            if (c.To is DictationState.Transforming) _ = ReloadAsync();
+            Changed?.Invoke();
+        };
         dictation.TakeCompleted += t =>
         {
             pinned = null; // a new take always becomes the one shown
@@ -69,18 +74,24 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
     {
         string field = t.TransformedText is { Length: > 0 } ? "transformed" : "raw";
         string text = t.BestText;
-        return new(TextRef.For(t.Id, field, text), text, live, Protected: IsProtected(t));
+        bool isProtected = IsProtected(t);
+        return new(isProtected ? TextRef.ForProtected(t.Id, field, text) : TextRef.For(t.Id, field, text), text, live, Protected: isProtected);
     }
 
-    /// <summary>The take was dictated at, or refused for, a password or protected field: the lens and previews show bullets, never the words.</summary>
-    static bool IsProtected(Transcript t) => t.LastInsertion?.Reason == ReasonCode.TargetProtectedField;
+    /// <summary>
+    /// The take was dictated at, or refused for, a password or protected field: the lens and previews show bullets, never the words.
+    /// The sticky <see cref="Transcript.ProtectedDestination"/> flag is set at the first save, so this holds before any insertion result exists.
+    /// </summary>
+    static bool IsProtected(Transcript t) => t.ProtectedDestination || t.LastInsertion?.Reason == ReasonCode.TargetProtectedField;
 
     public SurfaceText? Active()
     {
-        Transcript? t; bool newest; lock (gate) { t = Shown(); newest = t is not null && takes.Count > 0 && takes[0].Id == t.Id; }
-        // Live means "this text is still being worked on": only while the newest transcript is being rewritten. During transcription the
-        // newest stored take is the previous one, which is finished.
-        return t is null ? null : ToText(t, newest && dictation.State is DictationState.Transforming);
+        Transcript? t; lock (gate) t = Shown();
+        // Live means "this exact take is being rewritten right now": its id is the one the coordinator is processing while it is in
+        // Transforming. A stale head of the cached list (the previous take, while the new one is still being transcribed) or a take the
+        // owner pinned is never live, whatever the global state is.
+        bool live = t is not null && dictation.State is DictationState.Transforming && dictation.CurrentTakeId == t.TakeId;
+        return t is null ? null : ToText(t, live);
     }
 
     /// <summary>The take the surface is looking at: the one it picked (transcript.select), otherwise the newest. Call under <see cref="gate"/>.</summary>
@@ -98,11 +109,14 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
 
     public async Task<InsertionResult> InsertAsync(string text, Guid transcriptId, CancellationToken ct)
     {
+        var tr = await store.GetAsync(transcriptId, ct);
+        // A take dictated into a protected field is never typed anywhere else either (selection.insert refuses it too; this route must agree).
+        if (tr is not null && IsProtected(tr))
+            return new(InsertionOutcome.Refused, ReasonCode.TargetProtectedField, InsertionStrategy.None, Message: TargetEvaluator.Explain(ReasonCode.TargetProtectedField));
         var target = await targets.CaptureAsync(ct);
         var check = TargetEvaluator.Evaluate(target, target);
         if (check != ReasonCode.None && !TargetEvaluator.IsDegradable(check))
             return new(InsertionOutcome.Held, check, InsertionStrategy.None, Message: TargetEvaluator.Explain(check));
-        var tr = await store.GetAsync(transcriptId, ct);
         var result = await insertion.InsertAsync(new InsertionRequest(target, text, settings.Current.ClipboardPolicy, tr?.TakeId ?? Guid.Empty), ct);
         if (tr is not null)
         {
@@ -183,6 +197,21 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
         return ModeCatalog.Visible.FirstOrDefault(m => m.Name.Equals(text, StringComparison.OrdinalIgnoreCase)) is { } named ? named.Mode : null;
     }
 
+    /// <summary>A whole number from a JSON number or numeric text; an absent value is 0. Anything else is false (a bad request, never an exception).</summary>
+    static bool TryWholeNumber(JsonNode? n, out int value)
+    {
+        value = 0;
+        if (n is null) return true;
+        if (n is not JsonValue v) return false;
+        string? literal = v.GetValueKind() switch
+        {
+            System.Text.Json.JsonValueKind.Number => v.ToJsonString(),
+            System.Text.Json.JsonValueKind.String => v.TryGetValue<string>(out var text) ? text : null,
+            _ => null
+        };
+        return literal is not null && int.TryParse(literal, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
     static string Preview(string text)
     {
         string one = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -202,6 +231,14 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
         {
             case "record.toggle":
             {
+                if (dictation.IsActive)
+                {
+                    // Stopping runs the whole take (transcribe, rewrite, insert) and only returns when it is finished. The pipe answers one request
+                    // at a time, so waiting here would stall pings and hold back the very state events that report progress. Start the stop,
+                    // answer now; the surface follows the session view.
+                    _ = Task.Run(async () => { try { await dictation.ToggleAsync(); } catch (Exception) { /* the session view reports the outcome */ } });
+                    return new JsonObject { ["started"] = false, ["state"] = StateName(dictation.State) };
+                }
                 var r = await dictation.ToggleAsync(ct: ct);
                 return new JsonObject { ["started"] = r.Ok, ["state"] = StateName(dictation.State) };
             }
@@ -216,7 +253,8 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
             {
                 var ring = dictation.ListModes().Where(m => m.Tier == ModeTier.Core).ToList();
                 int at = Math.Max(0, ring.FindIndex(m => m.IsCurrent));
-                int next = Math.Clamp(at + (body["delta"]?.GetValue<int>() ?? 0), 0, ring.Count - 1);
+                if (!TryWholeNumber(body["delta"], out int delta)) return new JsonObject { ["ok"] = false, ["reason"] = "bad_request" };
+                int next = Math.Clamp(at + delta, 0, ring.Count - 1);
                 if (ring.Count > 0) dictation.SelectMode(ring[next].Mode);
                 Changed?.Invoke();
                 return ViewSnapshot("modes");
@@ -235,6 +273,8 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 if (transcripts is null) return null;
                 if (!TryId(body, out var id)) return new JsonObject { ["ok"] = false, ["reason"] = "bad_request" };
                 var mode = ParseMode(body["mode"]);
+                // A take dictated into a protected field is never sent to a rewrite provider again.
+                if (await store.GetAsync(id, ct) is { } source && IsProtected(source)) return new JsonObject { ["ok"] = false, ["reason"] = "protected_target" };
                 var done = await transcripts.RetransformAsync(id, mode, ct);
                 if (!done.Ok) return new JsonObject { ["ok"] = false, ["reason"] = done.Reason == ReasonCode.TranscriptNotFound ? "not_found" : "unavailable" };
                 await ReloadAsync();
@@ -251,7 +291,10 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 if (!landed) { res["ok"] = false; res["reason"] = r.Reason == ReasonCode.TargetProtectedField ? "protected_target" : "unavailable"; res["outcome"] = r.Outcome.ToString(); }
                 return res;
             }
-            case "app.open": openApp(body["view"]?.GetValue<string>()); return new JsonObject();
+            case "app.open":
+                // This build only brings Command Center to the front; `view` is accepted for forward compatibility and not acted on yet (contract 7.1).
+                openApp(body["view"] is JsonValue ov && ov.TryGetValue<string>(out var view) ? view : null);
+                return new JsonObject();
             case "logs.open": openLogs(); return new JsonObject();
             default: return null;
         }

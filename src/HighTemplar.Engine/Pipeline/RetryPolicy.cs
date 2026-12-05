@@ -44,6 +44,10 @@ public sealed class RetryPolicy(IClock clock, RetryOptions? options = null)
                 last = Classify(error, ct);
                 if (!last.Transient || attempt == options.MaxAttempts)
                     return new(false, default, last.Reason, last.Message, attempt);
+                // "Not before X" beyond what this policy will wait is a closed window, not a blip: waiting the clamped maximum and trying
+                // again would only hit the same limit twice more. Give the caller the failure now (it can fall back or tell the owner).
+                if (last.RetryAfter is { } after && after > options.MaxDelay)
+                    return new(false, default, last.Reason, last.Message, attempt);
                 await clock.Delay(DelayFor(attempt, last), ct);
             }
         }

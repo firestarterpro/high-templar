@@ -125,7 +125,12 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     {
         if (req.Kind != "req") return SurfaceMessage.Response(req, false, code: "bad_request", message: "Expected a request.");
         if (req.Name == "ping") return SurfaceMessage.Response(req, true);
-        if (req.Name == "hello") return Hello(req);
+        if (req.Name == "hello")
+        {
+            try { return Hello(req); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return SurfaceMessage.Response(req, false, code: "internal", message: "Request failed."); }
+        }
         if (VersionMismatch) return SurfaceMessage.Response(req, false, code: "version_mismatch", message: "High Templar needs update.");
         if (!greeted) return SurfaceMessage.Response(req, false, code: "bad_request", message: "hello is required first.");
         var body = req.Body as JsonObject ?? new JsonObject();
@@ -135,7 +140,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
             {
                 case "view.subscribe":
                 {
-                    string view = body["view"]?.GetValue<string>() ?? "";
+                    string view = Str(body, "view");
                     if (!Views.Contains(view)) return SurfaceMessage.Response(req, false, code: "unsupported");
                     subscribed.Add(view);
                     if (view is "lens" or "selection") return Snapshot(req, view);
@@ -144,22 +149,39 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
                     return SurfaceMessage.Response(req, true, vb, sensitive: SensitiveViews.Contains(view));
                 }
                 case "view.unsubscribe":
-                    subscribed.Remove(body["view"]?.GetValue<string>() ?? "");
-                    lastViews.Remove(body["view"]?.GetValue<string>() ?? "");
+                    subscribed.Remove(Str(body, "view"));
+                    lastViews.Remove(Str(body, "view"));
                     return SurfaceMessage.Response(req, true);
-                case "lens.page": return Mutate(req, l => l.PageBy(Int(body, "delta")), emitSelection: false);
+                case "lens.page":
+                    if (!TryInt(body, "delta", out int pageDelta)) return BadRequest(req, "delta must be a whole number.");
+                    return Mutate(req, l => l.PageBy(pageDelta), emitSelection: false);
                 case "selection.set":
                     return Mutate(req, l => l.Set(Str(body, "chunkId"), ExpectedRef(body)), emitSelection: true);
-                case "selection.step": return Mutate(req, l => l.Step(Int(body, "delta")), emitSelection: true);
+                case "selection.step":
+                    if (!TryInt(body, "delta", out int stepDelta)) return BadRequest(req, "delta must be a whole number.");
+                    return Mutate(req, l => l.Step(stepDelta), emitSelection: true);
                 case "selection.extend": return Mutate(req, l => l.Extend(Str(body, "chunkId")), emitSelection: true);
                 case "selection.collapse": return Mutate(req, l => l.Collapse(), emitSelection: true);
                 case "selection.copy": return await Act(req, copy: true, ct);
                 case "selection.insert": return await Act(req, copy: false, ct);
-                case "selection.transform": return await TransformAsync(req, Str(body, "mode").Length > 0 ? Str(body, "mode") : Str(body, "instruction"), ct);
+                case "selection.transform":
+                {
+                    // The contract names the mode; a surface may send its numeric id (a number or numeric text). Either resolves to the mode name.
+                    // Anything else non-empty is free-text instruction, as before.
+                    string mode = Str(body, "mode");
+                    if (mode.Length > 0 && IsWholeNumber(mode))
+                    {
+                        if (ModeName(mode) is not { } named) return BadRequest(req, "Unknown mode.");
+                        mode = named;
+                    }
+                    return await TransformAsync(req, mode.Length > 0 ? mode : Str(body, "instruction"), ct);
+                }
                 case "privacy.set":
                 case "privacy.toggle":
                 {
-                    bool on = req.Name == "privacy.toggle" ? !host.PrivacyBlank : body["on"]?.GetValue<bool>() ?? host.PrivacyBlank;
+                    bool on = host.PrivacyBlank;
+                    if (req.Name == "privacy.toggle") on = !on;
+                    else if (body["on"] is not null && !TryBool(body["on"], out on)) return BadRequest(req, "on must be true or false.");
                     host.SetPrivacyBlank(on);
                     if (subscribed.Contains("lens") && lens is { HasText: true }) Pending.Enqueue(LensEvent());
                     return SurfaceMessage.Response(req, true, new JsonObject { ["privacyBlank"] = host.PrivacyBlank });
@@ -188,7 +210,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         if (r is null) return SurfaceMessage.Response(req, false, code: "unsupported");
         if (r["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && !ok)
         {
-            string code = r["reason"]?.GetValue<string>() ?? "bad_request";
+            string code = r["reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) && rs.Length > 0 ? rs : "bad_request";
             r.Remove("ok"); r.Remove("reason");
             return SurfaceMessage.Response(req, false, r, code: code, message: "Request failed.");
         }
@@ -198,16 +220,19 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     SurfaceMessage Hello(SurfaceMessage req)
     {
         var b = req.Body as JsonObject;
-        int major = b?["contract"]?["major"]?.GetValue<int>() ?? 0;
+        if (!TryInt(b?["contract"] as JsonObject, "major", out int major)) return BadRequest(req, "contract.major must be a whole number.");
         if (major != Major)
         {
             VersionMismatch = true;
             return SurfaceMessage.Response(req, false, new JsonObject { ["contract"] = new JsonObject { ["major"] = Major, ["minor"] = Minor } },
                 "version_mismatch", "High Templar needs update.");
         }
-        VersionMismatch = false; greeted = true; subscribed.Clear();
         var s = b?["surface"] as JsonObject;
-        var metrics = new SurfaceMetrics(Clamp(s, "rows", 3, 1, 8), Clamp(s, "cols", 3, 1, 8), Clamp(s, "maxCharsPerTile", 34, 8, 200), Clamp(s, "maxLines", 3, 1, 8));
+        if (!TryClamp(s, "rows", 3, 1, 8, out int rows) || !TryClamp(s, "cols", 3, 1, 8, out int cols)
+            || !TryClamp(s, "maxCharsPerTile", 34, 8, 200, out int chars) || !TryClamp(s, "maxLines", 3, 1, 8, out int lines))
+            return BadRequest(req, "surface metrics must be whole numbers.");
+        var metrics = new SurfaceMetrics(rows, cols, chars, lines);
+        VersionMismatch = false; greeted = true; subscribed.Clear();
         if (lens is null) lens = new(metrics, allowRange); else lens.Relayout(metrics);
         var caps = new JsonObject(); foreach (var (k, v) in Capabilities) caps[k] = v;
         return SurfaceMessage.Response(req, true, new JsonObject
@@ -221,14 +246,78 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         });
     }
 
-    static int Clamp(JsonObject? o, string k, int def, int lo, int hi) => Math.Clamp(o?[k]?.GetValue<int>() ?? def, lo, hi);
-    static int Int(JsonObject b, string k) => b[k]?.GetValue<int>() ?? 0;
-    static string Str(JsonObject b, string k) => b[k]?.GetValue<string>() ?? "";
+    static SurfaceMessage BadRequest(SurfaceMessage req, string message) => SurfaceMessage.Response(req, false, code: "bad_request", message: message);
+
+    // Tolerant readers. A wrong JSON type is a bad request from the surface, never an exception that surfaces as "internal".
+    // Whole numbers are accepted as JSON numbers or as numeric text ("13"); text is accepted as a string or a number.
+
+    /// <summary>True when the key is absent (value 0) or holds a whole number or numeric text; false when it holds anything else.</summary>
+    static bool TryInt(JsonObject? b, string k, out int value) => TryInt(b?[k], out value, absent: 0);
+
+    static bool TryInt(JsonNode? n, out int value, int absent)
+    {
+        value = absent;
+        if (n is null) return true;
+        if (n is not JsonValue v) return false;
+        string? literal = v.GetValueKind() switch
+        {
+            JsonValueKind.Number => v.ToJsonString(),
+            JsonValueKind.String => v.TryGetValue<string>(out var text) ? text : null,
+            _ => null
+        };
+        if (literal is not null && double.TryParse(literal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
+            && d == Math.Floor(d) && !double.IsInfinity(d))
+        {
+            value = (int)Math.Clamp(d, int.MinValue, int.MaxValue);
+            return true;
+        }
+        return false;
+    }
+
+    static bool TryClamp(JsonObject? o, string k, int def, int lo, int hi, out int value)
+    {
+        bool ok = TryInt(o?[k], out value, def);
+        value = Math.Clamp(value, lo, hi);
+        return ok;
+    }
+
+    static bool TryBool(JsonNode? n, out bool value)
+    {
+        value = false;
+        if (n is not JsonValue v) return false;
+        switch (v.GetValueKind())
+        {
+            case JsonValueKind.True: value = true; return true;
+            case JsonValueKind.False: return true;
+            case JsonValueKind.String: return v.TryGetValue<string>(out var text) && bool.TryParse(text, out value);
+            default: return false;
+        }
+    }
+
+    /// <summary>Never throws: absent or structured values read as empty, a number or boolean reads as its text.</summary>
+    static string Str(JsonObject b, string k)
+    {
+        if (b[k] is not JsonValue v) return "";
+        return v.GetValueKind() switch
+        {
+            JsonValueKind.String => v.TryGetValue<string>(out var s) ? s : "",
+            JsonValueKind.Number => v.ToJsonString(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => ""
+        };
+    }
+
+    static bool IsWholeNumber(string text) => int.TryParse(text, out _);
+
+    /// <summary>The visible mode whose numeric id is <paramref name="id"/>, by name; null for an id that is not a selectable mode.</summary>
+    static string? ModeName(string id) =>
+        int.TryParse(id, out var n) ? ModeCatalog.Visible.FirstOrDefault(m => (int)m.Mode == n)?.Name : null;
 
     static TextRef? ExpectedRef(JsonObject b)
     {
-        if (b["textRef"] is not JsonObject t || !Guid.TryParse(t["transcriptId"]?.GetValue<string>(), out var id)) return null;
-        return new(id, t["field"]?.GetValue<string>() ?? "", t["version"]?.GetValue<string>() ?? "");
+        if (b["textRef"] is not JsonObject t || !Guid.TryParse(Str(t, "transcriptId"), out var id)) return null;
+        return new(id, Str(t, "field"), Str(t, "version"));
     }
 
     /// <summary>Bring the lens up to date with the host's active text. Returns true when something changed.</summary>
@@ -252,8 +341,16 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         if (lens is null) return false;
         var t = host.Active();
         if (t is null) return false;
-        if (t.Ref == lens.TextRef && lens.HasText) return false;
-        lens.Load(t.Ref, t.Text, t.Live);
+        if (t.Ref == lens.TextRef && lens.HasText)
+        {
+            // Same text: only its attributes can have changed. Live (the rewrite finished, was cancelled or failed) and Protected (the take
+            // gained a protected refusal after it was shown) are not part of the text ref, so they are compared here and republished.
+            if (lens.Live == t.Live && lens.Protected == t.Protected) return false;
+            lens.SetFlags(t.Live, t.Protected);
+            if (subscribed.Contains("lens")) Pending.Enqueue(LensEvent());
+            return true;
+        }
+        lens.Load(t.Ref, t.Text, t.Live, t.Protected);
         if (subscribed.Contains("lens")) Pending.Enqueue(LensEvent());
         if (subscribed.Contains("selection") && lens.Selection is not null) Pending.Enqueue(SelectionEvent());
         return true;
@@ -321,7 +418,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     JsonObject LensBody()
     {
-        var p = lens!.Page(host.PrivacyBlank, host.Active()?.Protected ?? false);
+        var p = lens!.Page(host.PrivacyBlank); // the protected flag was bound to this text when it was loaded
         return new JsonObject
         {
             ["textRef"] = RefNode(p.TextRef), ["layout"] = p.Layout, ["rows"] = p.Rows, ["cols"] = p.Cols,
@@ -354,7 +451,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         string? text = lens?.SelectedText();
         var active = host.Active();
         if (text is null || active is null) return SurfaceMessage.Response(req, false, code: "not_found");
-        if (active.Protected && !copy) return SurfaceMessage.Response(req, false, code: "protected_target", message: "Protected target.");
+        if (lens!.Protected && !copy) return SurfaceMessage.Response(req, false, code: "protected_target", message: "Protected target.");
         var r = copy ? await host.CopyAsync(text, ct) : await host.InsertAsync(text, lens!.TextRef.TranscriptId, ct);
         Pending.Enqueue(SurfaceMessage.Event("insertion.result", new JsonObject { ["outcome"] = r.Outcome.ToString(), ["reason"] = r.Reason.ToString() }));
         return SurfaceMessage.Response(req, r.Outcome is InsertionOutcome.Confirmed or InsertionOutcome.CopiedOnly or InsertionOutcome.Unconfirmed,
@@ -368,7 +465,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         string? text = lens?.SelectedText();
         var active = host.Active();
         if (chunk is null || text is null || active is null) return SurfaceMessage.Response(req, false, code: "not_found");
-        var res = await editor.EditAsync(new(chunk.Value, text, instruction), new TargetInfo { IsProtectedField = active.Protected }, ct);
+        var res = await editor.EditAsync(new(chunk.Value, text, instruction), new TargetInfo { IsProtectedField = lens!.Protected }, ct);
         if (!res.Ok) return SurfaceMessage.Response(req, false, code: SurfaceCodes.Of(res.Reason), message: "Transform unavailable.");
         string field = host.Derived.Add(lens!.TextRef.TranscriptId, res.Version!.Id, res.Version.Text);
         var dref = TextRef.For(lens.TextRef.TranscriptId, field, res.Version.Text);

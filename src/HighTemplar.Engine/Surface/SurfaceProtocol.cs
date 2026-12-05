@@ -111,7 +111,9 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     public Dictionary<string, bool> Capabilities => new()
     {
-        ["lens.grid"] = true, ["lens.focus"] = false, ["selection.range"] = allowRange, ["pack.set"] = false, ["record.hold"] = false
+        ["lens.grid"] = true, ["lens.focus"] = false, ["selection.range"] = allowRange, ["pack.set"] = false, ["record.hold"] = false,
+        // True partial (in-speech) transcription is not built: text appears only after a completed pause or segment (contract 5.2).
+        ["transcript.partial"] = false
     };
 
     public async Task<SurfaceMessage> HandleAsync(SurfaceMessage req, CancellationToken ct)
@@ -341,13 +343,16 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         if (lens is null) return false;
         var t = host.Active();
         if (t is null) return false;
-        if (t.Ref == lens.TextRef && lens.HasText)
+        if (t.Ref == lens.HostRef && lens.HasText)
         {
             // Same text: only its attributes can have changed. Live (the rewrite finished, was cancelled or failed) and Protected (the take
             // gained a protected refusal after it was shown) are not part of the text ref, so they are compared here and republished.
             if (lens.Live == t.Live && lens.Protected == t.Protected) return false;
+            bool flipped = lens.Protected != t.Protected;
             lens.SetFlags(t.Live, t.Protected);
             if (subscribed.Contains("lens")) Pending.Enqueue(LensEvent());
+            // A protected flip re-cuts the text into one masked chunk, so the chunk ids the surface selected no longer exist.
+            if (flipped && subscribed.Contains("selection") && lens.Selection is not null) Pending.Enqueue(SelectionEvent());
             return true;
         }
         lens.Load(t.Ref, t.Text, t.Live, t.Protected);
@@ -418,12 +423,12 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
 
     JsonObject LensBody()
     {
-        var p = lens!.Page(host.PrivacyBlank); // the protected flag was bound to this text when it was loaded
+        var p = lens!.Page(host.PrivacyBlank); // the protected flag was bound to this text when it was loaded; a protected text is one masked cell on one page
         return new JsonObject
         {
             ["textRef"] = RefNode(p.TextRef), ["layout"] = p.Layout, ["rows"] = p.Rows, ["cols"] = p.Cols,
             ["pageIndex"] = p.PageIndex, ["pageCount"] = p.PageCount, ["chunkCount"] = p.ChunkCount,
-            ["hasPrevious"] = p.HasPrevious, ["hasNext"] = p.HasNext, ["live"] = p.Live,
+            ["hasPrevious"] = p.HasPrevious, ["hasNext"] = p.HasNext, ["live"] = p.Live, ["protected"] = lens.Protected,
             ["cells"] = new JsonArray(p.Cells.Select(c => (JsonNode)new JsonObject
             {
                 ["r"] = c.R, ["c"] = c.C, ["chunkId"] = c.ChunkId, ["index"] = c.Index, ["text"] = c.Text, ["truncated"] = c.Truncated,
@@ -451,7 +456,8 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         string? text = lens?.SelectedText();
         var active = host.Active();
         if (text is null || active is null) return SurfaceMessage.Response(req, false, code: "not_found");
-        if (lens!.Protected && !copy) return SurfaceMessage.Response(req, false, code: "protected_target", message: "Protected target.");
+        // A protected take is never inserted anywhere from a surface; copying it on this PC stays an explicit owner action.
+        if ((lens!.Protected || active.Protected) && !copy) return SurfaceMessage.Response(req, false, code: "protected_target", message: "Protected target.");
         var r = copy ? await host.CopyAsync(text, ct) : await host.InsertAsync(text, lens!.TextRef.TranscriptId, ct);
         Pending.Enqueue(SurfaceMessage.Event("insertion.result", new JsonObject { ["outcome"] = r.Outcome.ToString(), ["reason"] = r.Reason.ToString() }));
         return SurfaceMessage.Response(req, r.Outcome is InsertionOutcome.Confirmed or InsertionOutcome.CopiedOnly or InsertionOutcome.Unconfirmed,
@@ -465,7 +471,9 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         string? text = lens?.SelectedText();
         var active = host.Active();
         if (chunk is null || text is null || active is null) return SurfaceMessage.Response(req, false, code: "not_found");
-        var res = await editor.EditAsync(new(chunk.Value, text, instruction), new TargetInfo { IsProtectedField = lens!.Protected }, ct);
+        // A protected take's words never reach the chunk editor, and so never a rewrite provider: refuse here, before any call.
+        if (lens!.Protected || active.Protected) return SurfaceMessage.Response(req, false, code: "protected_target", message: "Protected target.");
+        var res = await editor.EditAsync(new(chunk.Value, text, instruction), new TargetInfo(), ct);
         if (!res.Ok) return SurfaceMessage.Response(req, false, code: SurfaceCodes.Of(res.Reason), message: "Transform unavailable.");
         string field = host.Derived.Add(lens!.TextRef.TranscriptId, res.Version!.Id, res.Version.Text);
         var dref = TextRef.For(lens.TextRef.TranscriptId, field, res.Version.Text);

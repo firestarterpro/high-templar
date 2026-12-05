@@ -11,6 +11,7 @@ namespace HighTemplar.Application;
 public sealed class SurfaceHostAdapter : ISurfaceHost
 {
     const int PreviewChars = 24;
+    readonly ProtectedRefIssuer protectedRefs = new();
     readonly DictationService dictation;
     readonly RecentTranscripts recent;
     readonly ITranscriptStore store;
@@ -71,15 +72,16 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
             : ["record.toggle", "mode.list", "mode.select", "mode.step", "transcript.recent.list", "transcript.select", "transcript.transform", "transcript.copy", "transcript.insert", "app.open", "logs.open"];
 
     /// <summary>
-    /// A take dictated at, or refused for, a password or protected field shows bullets, never the words (<see cref="Transcript.IsProtected"/>).
-    /// The sticky flag is set at the first save, so this holds before any insertion result exists.
+    /// A take dictated at, or refused for, a password or protected field shows bullets, never the words (<see cref="Transcript.IsProtected"/>,
+    /// the one predicate every path asks). The sticky flag is set at the first save, so this holds before any insertion result exists.
+    /// A protected take's ref is issued from its take id and a counter, never from its words.
     /// </summary>
-    static SurfaceText ToText(Transcript t, bool live = false)
+    SurfaceText ToText(Transcript t, bool live = false)
     {
         string field = t.TransformedText is { Length: > 0 } ? "transformed" : "raw";
         string text = t.BestText;
         bool isProtected = t.IsProtected();
-        return new(isProtected ? TextRef.ForProtected(t.Id, field, text) : TextRef.For(t.Id, field, text), text, live, Protected: isProtected);
+        return new(isProtected ? protectedRefs.Issue(t.Id, field, text) : TextRef.For(t.Id, field, text), text, live, Protected: isProtected);
     }
 
     public SurfaceText? Active()
@@ -137,7 +139,9 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 return new JsonObject
                 {
                     ["state"] = StateName(dictation.State), ["mode"] = (int)current, ["modeLabel"] = ModeCatalog.Visible.FirstOrDefault(m => m.Mode == current)?.Name ?? current.ToString(),
-                    ["armedMode"] = null, ["activeTranscriptId"] = t?.Id.ToString(), ["target"] = t is null ? "" : t.TargetApp,
+                    ["armedMode"] = null, ["activeTranscriptId"] = t?.Id.ToString(), ["activeProtected"] = t?.IsProtected() ?? false,
+                    // A protected take's destination label is withheld: Logi gets masked metadata only (contract section 9).
+                    ["target"] = t is null || t.IsProtected() ? "" : t.TargetApp,
                     ["provider"] = (t?.Provider ?? ProviderId.None).ToString(),
                     ["clipboardPolicy"] = settings.Current.ClipboardPolicy.ToString(),
                     ["lastInsertion"] = t?.LastInsertion?.Outcome.ToString() ?? "NotAttempted",
@@ -161,8 +165,9 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                     ["takes"] = new JsonArray(list.Select((t, i) => (JsonNode)new JsonObject
                     {
                         ["id"] = t.Id.ToString(), ["slot"] = i + 1, ["captured"] = t.Captured, ["mode"] = (int)t.Mode, ["transform"] = t.Transform.ToString(),
-                        ["insertion"] = t.LastInsertion?.Outcome.ToString() ?? "NotAttempted", ["target"] = t.TargetApp,
-                        ["preview"] = PrivacyBlank ? "" : t.IsProtected() ? "•••" : Preview(t.BestText)
+                        ["insertion"] = t.LastInsertion?.Outcome.ToString() ?? "NotAttempted", ["target"] = t.IsProtected() ? "" : t.TargetApp,
+                        ["protected"] = t.IsProtected(),
+                        ["preview"] = PrivacyBlank ? "" : t.IsProtected() ? LensSession.Mask : Preview(t.BestText)
                     }).ToArray())
                 };
             }
@@ -276,7 +281,9 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 if (!TryId(body, out var id)) return new JsonObject { ["ok"] = false, ["reason"] = "bad_request" };
                 var mode = ParseMode(body["mode"]);
                 // A take dictated into a protected field is never sent to a rewrite provider again.
-                if (await store.GetAsync(id, ct) is { } source && source.IsProtected()) return new JsonObject { ["ok"] = false, ["reason"] = "protected_target" };
+                // Both the stored take and the copy the surface is looking at are asked, so a take that gained the flag between the two is still refused.
+                bool shownProtected; lock (gate) shownProtected = takes.Any(x => x.Id == id && x.IsProtected());
+                if (shownProtected || await store.GetAsync(id, ct) is { } source && source.IsProtected()) return new JsonObject { ["ok"] = false, ["reason"] = "protected_target" };
                 var done = await transcripts.RetransformAsync(id, mode, ct);
                 if (!done.Ok) return new JsonObject { ["ok"] = false, ["reason"] = done.Reason == ReasonCode.TranscriptNotFound ? "not_found" : "unavailable" };
                 await ReloadAsync();

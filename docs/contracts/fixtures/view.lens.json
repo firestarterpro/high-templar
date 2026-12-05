@@ -13,6 +13,7 @@
   "hasPrevious": false,
   "hasNext": false,
   "live": false,
+  "protected": false,
   "cells": [
     {
       "r": 0,

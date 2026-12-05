@@ -208,3 +208,66 @@ public class CompositionTests
         Assert.Same(provider.GetRequiredService<ProtectedSettingsStore>(), provider.GetRequiredService<IProviderSettings>());
     }
 }
+
+public class VadTests
+{
+    static short[] Tone(int ms, int amp = 6000, int rate = 16000) =>
+        Enumerable.Range(0, rate * ms / 1000).Select(i => (short)(amp * Math.Sin(2 * Math.PI * 220 * i / rate))).ToArray();
+    static short[] Hush(int ms, int rate = 16000) { var r = new Random(3); return Enumerable.Range(0, rate * ms / 1000).Select(_ => (short)r.Next(-40, 40)).ToArray(); }
+
+    [Fact]
+    public void Energy_vad_finds_the_burst_between_quiet_stretches_with_padding()
+    {
+        var audio = Hush(1000).Concat(Tone(800)).Concat(Hush(1000)).ToArray();
+        var spans = new EnergyVad().Detect(audio, 16000);
+        var s = Assert.Single(spans);
+        Assert.InRange(s.StartMs, 850, 1000);
+        Assert.InRange(s.EndMs, 1800, 1950);
+    }
+
+    [Fact]
+    public void Two_bursts_separated_by_a_long_pause_stay_two_spans_and_a_short_gap_merges()
+    {
+        var far = Hush(500).Concat(Tone(500)).Concat(Hush(1200)).Concat(Tone(500)).Concat(Hush(500)).ToArray();
+        Assert.Equal(2, new EnergyVad().Detect(far, 16000).Count);
+        var near = Hush(500).Concat(Tone(500)).Concat(Hush(150)).Concat(Tone(500)).Concat(Hush(500)).ToArray();
+        Assert.Single(new EnergyVad().Detect(near, 16000));
+    }
+
+    [Fact]
+    public void Silence_and_empty_audio_have_no_speech_and_pass_through_vad_covers_everything()
+    {
+        Assert.Empty(new EnergyVad().Detect(Hush(2000), 16000));
+        Assert.Empty(new EnergyVad().Detect(Array.Empty<short>(), 16000));
+        Assert.Equal(1000, Assert.Single(new PassThroughVad().Detect(new short[16000], 16000)).EndMs);
+    }
+
+    [Fact]
+    public void The_vad_stage_cuts_silence_but_returns_the_original_when_nothing_is_detected()
+    {
+        var audio = Hush(1000).Concat(Tone(500)).Concat(Hush(1000)).ToArray();
+        var wav = Wav.Encode(audio, 16000);
+        var cut = VadStage.Apply(new EnergyVad(), wav);
+        Assert.True(cut.Length < wav.Length / 2);
+        var quiet = Wav.Encode(Hush(1000), 16000);
+        Assert.Same(quiet, VadStage.Apply(new EnergyVad(), quiet));
+    }
+
+    [Fact]
+    public void Probability_spans_respect_minimum_speech_and_merge_across_short_dips()
+    {
+        float[] p = [0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+        var spans = VadSpans.FromProbabilities(p, 100, 0.5f, 200, 300, 0, 1600);
+        Assert.Single(spans);                       // the lone 100 ms blip is too short; the dip of one window merges
+        Assert.Equal((200, 700), (spans[0].StartMs, spans[0].EndMs));
+    }
+
+    [Fact]
+    public void Wav_round_trips()
+    {
+        short[] s = [1, -2, 300];
+        var (back, rate) = Wav.ReadPcm16(Wav.Encode(s, 16000));
+        Assert.Equal(s, back);
+        Assert.Equal(16000, rate);
+    }
+}

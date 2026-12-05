@@ -11,6 +11,16 @@ public sealed class RecentTranscripts(ITranscriptStore store)
     public async Task<IReadOnlyList<Transcript>> ListAsync(CancellationToken ct = default) =>
         (await store.RecentAsync(Capacity, ct)).Take(Capacity).ToList();
 
+    /// <summary>
+    /// Takes available for recovery: up to the history store's retention count (never fewer than <see cref="Capacity"/>). The
+    /// last-three window above is unchanged and still drives the control surfaces.
+    /// </summary>
+    public async Task<IReadOnlyList<Transcript>> RecoveryListAsync(CancellationToken ct = default)
+    {
+        int n = store is ITranscriptHistoryStore h ? Math.Max(Capacity, h.RetentionCount) : Capacity;
+        return (await store.RecentAsync(n, ct)).Take(n).ToList();
+    }
+
     public async Task<IReadOnlyList<TranscriptSummary>> SummariesAsync(CancellationToken ct = default)
     {
         var list = await ListAsync(ct);

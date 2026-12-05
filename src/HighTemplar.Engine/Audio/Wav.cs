@@ -23,6 +23,16 @@ public static class Wav
         return wav;
     }
 
+    /// <summary>Reads the canonical 16-bit mono PCM WAV written by <see cref="Encode"/>.</summary>
+    public static (short[] Samples, int SampleRate) ReadPcm16(byte[] wav)
+    {
+        if (wav.Length < 44) throw new ArgumentException("Not a WAV file.", nameof(wav));
+        int n = (wav.Length - 44) / 2;
+        var s = new short[n];
+        for (int i = 0; i < n; i++) s[i] = BitConverter.ToInt16(wav, 44 + 2 * i);
+        return (s, SampleRate(wav));
+    }
+
     public static int SampleRate(byte[] wav) => BitConverter.ToInt32(wav, 24);
 
     /// <summary>Box-average downsample to 16 kHz, ported from the prototype's offline path. Returns the input when already 16 kHz.</summary>

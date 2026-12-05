@@ -108,3 +108,23 @@ public class InsertionTransactionTests
         Assert.Equal("Hello world.", t.RecoveryText);
     }
 }
+
+public class RecoveryListTests
+{
+    [Fact]
+    public async Task Recovery_uses_the_retention_count_while_the_control_window_stays_at_three()
+    {
+        using var dir = new TempDir();
+        var clock = new FakeClock();
+        var store = new ProtectedTranscriptStore(new ProtectedFile(dir.File("t.dat"), new XorProtector()), clock) { RetentionCount = 8 };
+        for (int i = 0; i < 10; i++)
+        {
+            var id = Guid.NewGuid();
+            await store.SaveAsync(new Transcript { Id = id, TakeId = id, Captured = clock.UtcNow.AddMinutes(i), RawText = $"t{i}" }, default);
+        }
+        var recent = new RecentTranscripts(store);
+        Assert.Equal(3, (await recent.ListAsync()).Count);
+        Assert.Equal(8, (await recent.RecoveryListAsync()).Count);
+        Assert.Equal("t9", (await recent.RecoveryListAsync())[0].RawText);
+    }
+}

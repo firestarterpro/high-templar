@@ -18,6 +18,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     PaletteWindow? palette;
     SettingsWindow? settingsWindow;
     RecoveryWindow? recovery;
+    DiagnosticsWindow? diagnostics;
     GlobalHotkey? toggleKey, paletteKey;
     HoldToTalkController? hold;
     TrayIcon? tray;
@@ -55,7 +56,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         services.AddSingleton<ISettingsEditor>(sp => new SettingsEditorAdapter(sp.GetRequiredService<ProtectedSettingsStore>()));
         services.AddSingleton<CommandCenterViewModel>();
         services.AddSingleton<PaletteViewModel>();
-        services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton(sp => new SettingsViewModel(sp.GetRequiredService<ISettingsEditor>(), k => KeyNames.TryParse(k, out _)));
+        services.AddSingleton<IDiagnosticsSource>(sp => new DiagnosticsSourceAdapter(sp.GetRequiredService<DiagnosticsReader>()));
+        services.AddSingleton<DiagnosticsViewModel>();
         services.AddSingleton<RecoveryViewModel>();
         services.AddSingleton<TrayViewModel>();
         Services = services.BuildServiceProvider();
@@ -97,17 +100,12 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (!await paletteKey.Registered) vm.ReportStatus("Hotkey Ctrl+Alt+P is in use by another app.");
 
         var paletteVm = Services.GetRequiredService<PaletteViewModel>();
-        paletteVm.Navigate += action => main.DispatcherQueue.TryEnqueue(() => { if (action == "settings") ShowSettings(); else ShowRecovery(); });
+        paletteVm.Navigate += action => main.DispatcherQueue.TryEnqueue(() => { if (action == "settings") ShowSettings(); else if (action == "diagnostics") ShowDiagnostics(); else ShowRecovery(); });
 
-        // Hold-to-talk: active only while the Recording style setting is Hold. The key comes from the stored shortcut (default F9).
-        string shortcut = Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Shortcut;
-        if (KeyNames.TryParse(shortcut, out int vk))
-        {
-            hold = new HoldToTalkController(new HoldKeyWatcher(vk), new HoldAdapter(Services.GetRequiredService<DictationService>()),
-                () => settings.Current.Style == RecordingStyle.Hold);
-            hold.Start();
-        }
-        else vm.ReportStatus($"Hold-to-talk key '{shortcut}' is not recognised; change it in Settings.");
+        // Hold-to-talk: active only while the Recording style setting is Hold. The key comes from the stored shortcut (default F9)
+        // and is rebound whenever Settings saves.
+        BindHold(vm, settings);
+        Services.GetRequiredService<SettingsViewModel>().Saved += () => main.DispatcherQueue.TryEnqueue(() => BindHold(vm, settings));
 
         // Tray: menu ids are positions in the current menu, resolved back to commands here.
         tray = new TrayIcon("High Templar: Psionic Storm", Path.Combine(AppContext.BaseDirectory, "Assets", "templar.ico"),
@@ -125,9 +123,27 @@ public partial class App : Microsoft.UI.Xaml.Application
                 case "open": ShowMain(); break;
                 case "recovery": ShowRecovery(); break;
                 case "settings": ShowSettings(); break;
+                case "diagnostics": ShowDiagnostics(); break;
                 case "quit": Quit(); break;
             }
         });
+    }
+
+    void BindHold(CommandCenterViewModel vm, ISettingsSource settings)
+    {
+        hold?.Dispose(); hold = null;
+        string shortcut = Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Shortcut;
+        if (!KeyNames.TryParse(shortcut, out int vk)) { vm.ReportStatus($"Hold-to-talk key '{shortcut}' is not recognised; change it in Settings."); return; }
+        hold = new HoldToTalkController(new HoldKeyWatcher(vk), new HoldAdapter(Services.GetRequiredService<DictationService>()),
+            () => settings.Current.Style == RecordingStyle.Hold);
+        hold.Start();
+    }
+
+    void ShowDiagnostics()
+    {
+        if (diagnostics is null) { diagnostics = new DiagnosticsWindow(Services.GetRequiredService<DiagnosticsViewModel>()); diagnostics.Closed += (_, _) => diagnostics = null; }
+        else diagnostics.Reload();
+        diagnostics.Activate();
     }
 
     void ShowMain() { main!.AppWindow.Show(); main.Activate(); }

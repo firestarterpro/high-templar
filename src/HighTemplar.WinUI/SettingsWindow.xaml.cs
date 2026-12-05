@@ -26,6 +26,7 @@ public sealed partial class SettingsWindow : Window
         vm.Load();
         TokensBox.Value = vm.TextTokensPerDay; RequestsBox.Value = vm.TextRequestsPerDay; AudioBox.Value = vm.AudioSecondsPerDay;
         ClipboardBox.Value = vm.ClipboardTokenCap; WarnBox.Value = vm.WarnPercent;
+        ShortcutBox.Text = vm.Shortcut;
         StyleBox.SelectedItem = vm.Style; ClipboardBoxPolicy.SelectedItem = vm.ClipboardPolicy;
         AutoModeSwitch.IsOn = vm.AutoMode; OfflineSwitch.IsOn = vm.UseOffline; SoundsSwitch.IsOn = vm.Sounds;
         MessageText.Text = ""; ErrorText.Text = "";
@@ -38,6 +39,7 @@ public sealed partial class SettingsWindow : Window
     {
         vm.TextTokensPerDay = Int(TokensBox.Value); vm.TextRequestsPerDay = Int(RequestsBox.Value); vm.AudioSecondsPerDay = Int(AudioBox.Value);
         vm.ClipboardTokenCap = Int(ClipboardBox.Value); vm.WarnPercent = Int(WarnBox.Value);
+        vm.Shortcut = ShortcutBox.Text;
         vm.Save();
         MessageText.Text = vm.Message;
         ErrorText.Text = string.Join("\n", vm.Errors);

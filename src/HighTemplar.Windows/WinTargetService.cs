@@ -32,7 +32,7 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             ProcessName = name,
             AppLabel = name,
             WindowTitle = Title(hwnd),
-            Class = profile?.Class ?? TargetClass.Unknown,
+            Class = profile?.Class ?? ControlHeuristics.ClassifyWindow(TopClass(hwnd)),
             IsElevated = IsElevated((int)pid),
             SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
             ControlKey = control,
@@ -55,6 +55,12 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         Native.GetClassName(gti.Focus, cls, cls.Capacity);
         long style = (long)Native.GetWindowLongPtr(gti.Focus, Native.GwlStyle);
         return ($"{gti.Focus:x}", ControlHeuristics.IsPasswordEdit(cls.ToString(), style));
+    }
+
+    static string TopClass(nint hwnd)
+    {
+        var sb = new StringBuilder(128);
+        return Native.GetClassName(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";
     }
 
     static string Title(nint hwnd)

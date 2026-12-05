@@ -180,3 +180,13 @@ public class UiaInsertionTests
         Assert.Equal(0, u.Calls);
     }
 }
+
+public class WindowClassTests
+{
+    [Theory]
+    [InlineData("CASCADIA_HOSTING_WINDOW_CLASS", TargetClass.WindowsTerminal)]
+    [InlineData("ConsoleWindowClass", TargetClass.LegacyTerminal)]
+    [InlineData("SomethingElse", TargetClass.Unknown)]
+    public void Window_class_classifies_unlisted_hosts(string cls, TargetClass expected) =>
+        Assert.Equal(expected, ControlHeuristics.ClassifyWindow(cls));
+}

@@ -112,7 +112,7 @@ public class ViewModelTests
     public void Palette_filters_modes_and_actions_and_lists_everything_for_an_empty_query()
     {
         var p = new PaletteViewModel(new FakeDictation());
-        Assert.Equal(9, p.Search("").Count);
+        Assert.Equal(10, p.Search("").Count);
         var codex = Assert.Single(p.Search("codex"));
         Assert.Equal(DictationMode.CodexAgent, codex.Mode);
         Assert.Equal(2, p.Search("last take").Count);
@@ -271,5 +271,52 @@ public class StateFollowingTests
         Assert.Equal("Listening", vm.Hud.Label);
         d.State = DictationState.Idle; d.Raise();
         Assert.False(vm.Hud.IsVisible);
+    }
+}
+
+public class DiagnosticsAndShortcutTests
+{
+    sealed class Src(params DiagnosticEvent[] e) : IDiagnosticsSource
+    {
+        public string Folder => "logs";
+        public IReadOnlyList<DiagnosticEvent> Recent(int max) => e;
+    }
+
+    [Fact]
+    public void Diagnostics_rows_explain_problems_in_plain_language()
+    {
+        var vm = new DiagnosticsViewModel(new Src(
+            new DiagnosticEvent { Kind = DiagnosticKind.InsertionResult, Insertion = InsertionOutcome.Held, Strategy = InsertionStrategy.CopyOnly, Reason = ReasonCode.TargetWindowChanged },
+            new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, Provider = ProviderId.None, UsedFallback = true }));
+        vm.Refresh();
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Single(vm.Problems());
+        Assert.Contains("1 need attention", vm.Summary);
+        Assert.Contains("offline fallback", vm.Rows[1].Detail);
+    }
+
+    [Fact]
+    public void An_empty_log_says_so() { var vm = new DiagnosticsViewModel(new Src()); vm.Refresh(); Assert.StartsWith("No diagnostics", vm.Summary); }
+
+    sealed class Ed : ISettingsEditor
+    {
+        public EditableSettings S = new(new UsageCaps(), RecordingStyle.Hold, ClipboardPolicy.KeepDictatedText, false, true, true);
+        public EditableSettings Load() => S; public void Save(EditableSettings s) => S = s;
+    }
+
+    [Fact]
+    public void An_unusable_shortcut_is_refused_and_a_good_one_saves_and_raises_saved()
+    {
+        var ed = new Ed(); int saved = 0;
+        var vm = new SettingsViewModel(ed, k => k is "F9" or "Pause");
+        vm.Saved += () => saved++;
+        vm.Load();
+        vm.Shortcut = "Ctrl+Z";
+        Assert.False(vm.Save());
+        Assert.Equal(0, saved);
+        vm.Shortcut = "Pause";
+        Assert.True(vm.Save());
+        Assert.Equal("Pause", ed.S.Shortcut);
+        Assert.Equal(1, saved);
     }
 }

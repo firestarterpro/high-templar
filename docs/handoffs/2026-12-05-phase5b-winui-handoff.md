@@ -29,3 +29,11 @@ Date: 2026-12-05. Branch `feature/winui3-2-0` (draft PR 5). Follows `2026-12-05-
 ## Still open
 - `ITranscriptHistoryStore` on the store (recovery beyond three takes), `InsertionTransaction` emission, per-app profiles editor, diagnostics view, the shortcut picker in Settings (the key is stored but only editable through the file today), `Continuous` to hands-free confirmation.
 - Phase 6 (Logi transport spike and endpoint) and the context/research/PowerMode layer belong to other threads.
+
+## Addendum (same day): diagnostics, shortcut picker, window-class compatibility
+- **Diagnostics view:** `DiagnosticsReader` (Persistence; reads the JSONL back newest first, skips damaged lines, never throws), `DiagnosticsViewModel` (plain-language rows, problem flags, summary), `DiagnosticsWindow` (XAML, uncompiled) with a problems-only toggle and Open logs folder. Reachable from the palette and the tray. Events hold identifiers and enums only, so nothing private is shown.
+- **Shortcut picker:** a text box in Settings, validated by `KeyNames` (F1 to F24, letter or digit, Pause, Insert, Home, and a few more). A bad value is refused with a message. `SettingsViewModel.Saved` makes the host rebind the hold key at once, no restart.
+- **Target compatibility:** `ControlHeuristics.ClassifyWindow` gives a fallback `TargetClass` from the top-level window class when no app profile matches the process (Windows Terminal, console host, mintty, PuTTY, Notepad, Word, Chromium and Firefox hosts). The main effect is the right terminal paste chord for unlisted shells.
+- Tests: 282 main, 22 Windows, all passing.
+- Waiting on the other thread: `ITranscriptHistoryStore` and `InsertionTransaction` emission. Wire recovery beyond three takes into `RecoveryViewModel` once pushed.
+- Owner check additions: Settings shortcut change takes effect immediately; a take in Windows Terminal pastes with Ctrl+Shift+V; Diagnostics shows the last take.

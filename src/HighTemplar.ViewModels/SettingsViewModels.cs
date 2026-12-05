@@ -3,7 +3,7 @@ using HighTemplar.Engine;
 namespace HighTemplar.ViewModels;
 
 /// <summary>The settings the Settings page may edit. The adapter over the protected settings store lives next to the host.</summary>
-public sealed record EditableSettings(UsageCaps Caps, RecordingStyle Style, ClipboardPolicy ClipboardPolicy, bool UseOffline, bool Sounds, bool AutoMode);
+public sealed record EditableSettings(UsageCaps Caps, RecordingStyle Style, ClipboardPolicy ClipboardPolicy, bool UseOffline, bool Sounds, bool AutoMode, string Shortcut = "F9");
 
 public interface ISettingsEditor
 {
@@ -16,7 +16,7 @@ public interface ISettingsEditor
 /// never shows a limit the owner did not type. The API key is deliberately not here: provider credentials are entered through
 /// the protected credential flow and never appear in a view model.
 /// </summary>
-public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
+public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>? shortcutValid = null) : ObservableBase
 {
     public static readonly (int Min, int Max) TextTokens = (1_000, 10_000_000), TextRequests = (10, 100_000),
         AudioSeconds = (60, 86_400), ClipboardTokens = (100, 20_000);
@@ -26,7 +26,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
     RecordingStyle style;
     ClipboardPolicy policy;
     bool offline, sounds, autoMode;
-    string message = "";
+    string message = "", shortcut = "F9";
     IReadOnlyList<string> errors = [];
 
     public int TextTokensPerDay { get => tokens; set => Set(ref tokens, value); }
@@ -39,6 +39,10 @@ public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
     public bool UseOffline { get => offline; set => Set(ref offline, value); }
     public bool Sounds { get => sounds; set => Set(ref sounds, value); }
     public bool AutoMode { get => autoMode; set => Set(ref autoMode, value); }
+    /// <summary>Hold-to-talk key, such as F9 or Pause. Validated by the host's key parser so a typo can never leave the key unbound.</summary>
+    public string Shortcut { get => shortcut; set => Set(ref shortcut, value); }
+    /// <summary>Raised after a successful save so the host can rebind the hold key.</summary>
+    public event Action? Saved;
     public string Message { get => message; private set => Set(ref message, value); }
     public IReadOnlyList<string> Errors { get => errors; private set => Set(ref errors, value); }
 
@@ -50,7 +54,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
         AudioSecondsPerDay = s.Caps.AudioSecondsPerDay;
         ClipboardTokenCap = s.Caps.ClipboardTokenCap;
         WarnPercent = (int)Math.Round(s.Caps.WarnFraction * 100);
-        Style = s.Style; ClipboardPolicy = s.ClipboardPolicy; UseOffline = s.UseOffline; Sounds = s.Sounds; AutoMode = s.AutoMode;
+        Style = s.Style; ClipboardPolicy = s.ClipboardPolicy; UseOffline = s.UseOffline; Sounds = s.Sounds; AutoMode = s.AutoMode; Shortcut = s.Shortcut;
         Errors = []; Message = "";
     }
 
@@ -63,6 +67,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
         Check("Audio seconds per day", AudioSecondsPerDay, AudioSeconds);
         Check("Clipboard excerpt tokens", ClipboardTokenCap, ClipboardTokens);
         Check("Warning percent", WarnPercent, WarnPercentRange);
+        if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Try F1 to F24, a letter or digit, Pause, Insert or Home.");
         return list;
     }
 
@@ -76,8 +81,9 @@ public sealed class SettingsViewModel(ISettingsEditor editor) : ObservableBase
             TextTokensPerDay = TextTokensPerDay, TextRequestsPerDay = TextRequestsPerDay, AudioSecondsPerDay = AudioSecondsPerDay,
             ClipboardTokenCap = ClipboardTokenCap, WarnFraction = WarnPercent / 100.0
         };
-        editor.Save(new EditableSettings(caps, Style, ClipboardPolicy, UseOffline, Sounds, AutoMode));
+        editor.Save(new EditableSettings(caps, Style, ClipboardPolicy, UseOffline, Sounds, AutoMode, Shortcut.Trim()));
         Message = "Saved.";
+        Saved?.Invoke();
         return true;
     }
 
@@ -95,11 +101,11 @@ public sealed class SettingsEditorAdapter(HighTemplar.Persistence.ProtectedSetti
     public EditableSettings Load()
     {
         var p = store.Persisted;
-        return new(p.Caps, p.Style, p.ClipboardPolicy, p.UseOffline, p.Sounds, p.AutoMode);
+        return new(p.Caps, p.Style, p.ClipboardPolicy, p.UseOffline, p.Sounds, p.AutoMode, p.Shortcut);
     }
 
     public void Save(EditableSettings s) => store.Update(p => p with
     {
-        Caps = s.Caps, Style = s.Style, ClipboardPolicy = s.ClipboardPolicy, UseOffline = s.UseOffline, Sounds = s.Sounds, AutoMode = s.AutoMode
+        Caps = s.Caps, Style = s.Style, ClipboardPolicy = s.ClipboardPolicy, UseOffline = s.UseOffline, Sounds = s.Sounds, AutoMode = s.AutoMode, Shortcut = s.Shortcut
     });
 }

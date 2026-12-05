@@ -243,3 +243,24 @@ public class MigrationTests
         Assert.DoesNotContain("High Templar" + Path.DirectorySeparatorChar, p.Settings);
     }
 }
+
+public class DiagnosticsReaderTests
+{
+    [Fact]
+    public void Reads_back_what_the_writer_wrote_newest_first_and_skips_damaged_lines()
+    {
+        using var dir = new TempDir();
+        var clock = new FakeClock();
+        var log = new JsonLinesDiagnostics(dir.File("logs"), clock);
+        log.Record(new DiagnosticEvent { Timestamp = clock.UtcNow, Kind = DiagnosticKind.SessionStarted });
+        log.Record(new DiagnosticEvent { Timestamp = clock.UtcNow.AddSeconds(5), Kind = DiagnosticKind.TakeCompleted, Outcome = TakeOutcome.Held });
+        File.AppendAllText(log.CurrentFile(), "{not json\n");
+        var read = new DiagnosticsReader(dir.File("logs")).Recent(10);
+        Assert.Equal(2, read.Count);
+        Assert.Equal(DiagnosticKind.TakeCompleted, read[0].Kind);
+    }
+
+    [Fact]
+    public void A_missing_folder_gives_an_empty_list() =>
+        Assert.Empty(new DiagnosticsReader(Path.Combine(Path.GetTempPath(), "ht-none-" + Guid.NewGuid().ToString("N"))).Recent(5));
+}

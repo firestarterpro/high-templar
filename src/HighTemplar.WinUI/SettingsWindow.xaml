@@ -13,6 +13,7 @@
       <Button Content="Reset caps to defaults" Click="OnResetCaps"/>
 
       <TextBlock Text="Dictation" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+      <TextBox x:Name="ShortcutBox" Header="Hold-to-talk key (F1 to F24, a letter, Pause, Insert, Home)" MaxLength="12"/>
       <ComboBox x:Name="StyleBox" Header="Recording style" SelectionChanged="OnStyleChanged"/>
       <ComboBox x:Name="ClipboardBoxPolicy" Header="After inserting, the clipboard" SelectionChanged="OnPolicyChanged"/>
       <ToggleSwitch x:Name="AutoModeSwitch" Header="Pick the mode automatically" Toggled="OnToggled"/>

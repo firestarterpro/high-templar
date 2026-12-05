@@ -143,6 +143,7 @@ public sealed class PaletteViewModel(IDictationControl dictation, ITakeActions? 
         new("Insert last take", "Action", Action: "insert-last"),
         new("Open Settings", "Action", Action: "settings"),
         new("Recover a take", "Action", Action: "recovery"),
+        new("Open diagnostics", "Action", Action: "diagnostics"),
     ];
 
     /// <summary>Raised for actions that open a window; the host decides how.</summary>
@@ -173,7 +174,7 @@ public sealed class PaletteViewModel(IDictationControl dictation, ITakeActions? 
                 var id = list[0].Id;
                 return item.Action == "copy-last" ? await takes.CopyAsync(id, false) : await takes.InsertAsync(id, false);
             }
-            case "settings" or "recovery": Navigate?.Invoke(item.Action); return "";
+            case "settings" or "recovery" or "diagnostics": Navigate?.Invoke(item.Action); return "";
             default: return "";
         }
     }

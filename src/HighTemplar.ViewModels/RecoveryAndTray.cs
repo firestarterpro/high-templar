@@ -58,6 +58,7 @@ public sealed class TrayViewModel(IDictationControl dictation)
             new("Open Command Center", "open"),
             new("Recover a take", "recovery"),
             new("Settings", "settings"),
+            new("Diagnostics", "diagnostics"),
         };
         items.Add(new("Quit", "quit"));
         return items;

@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
             return meter;
         });
         services.TryAddSingleton<IUsageMeter>(sp => sp.GetRequiredService<UsageMeter>());
+        services.TryAddSingleton(sp => new DiagnosticsReader(sp.GetRequiredService<HighTemplarPaths>().Logs));
         services.TryAddSingleton<IDiagnostics>(sp => new JsonLinesDiagnostics(sp.GetRequiredService<HighTemplarPaths>().Logs, sp.GetRequiredService<IClock>()));
         services.TryAddSingleton(sp => new PrototypeStateMigrator(sp.GetRequiredService<IBlobProtector>(), sp.GetRequiredService<HighTemplarPaths>(),
             HighTemplarPaths.PrototypeStatePath(), sp.GetRequiredService<IClock>()));

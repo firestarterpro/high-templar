@@ -36,6 +36,7 @@ public sealed class DiagnosticsViewModel(IDiagnosticsSource source) : Observable
             DiagnosticKind.InsertionResult => $"Insertion {e.Insertion} via {e.Strategy} into {e.TargetClass}{reason}",
             DiagnosticKind.ClipboardResult => $"Clipboard: {e.ClipboardReason}",
             DiagnosticKind.TakeCompleted => $"Take {e.Outcome}{reason}",
+            DiagnosticKind.AudioLevel => $"Microphone: loudest {e.PeakPercent}%, average {e.RmsPercent}%, speech heard {e.VoicedMs} of {e.DurationMs} ms",
             _ => e.Kind.ToString()
         };
     }

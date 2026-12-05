@@ -159,12 +159,17 @@ public sealed class DictationCoordinator
         };
         var segmenter = new SpeechSegmenter(o);
         var idle = new IdleMonitor(clock, s.Settings.IdleStopMs);
+        var level = new AudioLevelMeter();
+        long frames = 0, voicedFrames = 0, frameMs = 100;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token, s.Cancel.Token);
         try
         {
             await foreach (var frame in s.Capture.FramesAsync(linked.Token))
             {
                 var step = segmenter.Push(frame);
+                level.Add(frame.Samples);
+                frames++; if (step.Voiced) voicedFrames++;
+                frameMs = frame.SampleRate > 0 ? frame.Samples.Length * 1000L / frame.SampleRate : frameMs;
                 if (step.Voiced) idle.NoteSpeech();
                 bool endsSession = false;
                 if (step.Segment is { } seg)
@@ -186,6 +191,9 @@ public sealed class DictationCoordinator
         catch (Exception) { if (s.EndReason == ReasonCode.None) s.EndReason = ReasonCode.AudioDeviceUnavailable; }
         finally
         {
+            // Mic level evidence: separates "the microphone was silent" from "the voice detector was too strict". Numbers only.
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.AudioLevel, SessionId = s.Id, PeakPercent = level.PeakPercent, RmsPercent = level.RmsPercent,
+                VoicedMs = voicedFrames * frameMs, DurationMs = frames * frameMs });
             s.Draining = true;
             if (!s.Cancel.IsCancellationRequested && segmenter.Flush() is { } tail) s.Segments.Writer.TryWrite(tail);
             s.Segments.Writer.TryComplete();

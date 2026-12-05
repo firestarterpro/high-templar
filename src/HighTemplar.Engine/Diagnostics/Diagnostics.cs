@@ -3,7 +3,7 @@ namespace HighTemplar.Engine;
 public enum DiagnosticKind
 {
     StateChanged, SessionStarted, SessionEnded, TranscriptionResult, TransformResult, TargetCheck,
-    InsertionResult, ClipboardResult, TakeCompleted, Persistence
+    InsertionResult, ClipboardResult, TakeCompleted, Persistence, AudioLevel
 }
 
 /// <summary>
@@ -35,6 +35,30 @@ public sealed record DiagnosticEvent
     public bool ClipboardUsed { get; init; }
     /// <summary>Correlates a take with the Logi Cool J command that started it (Phase 6).</summary>
     public Guid? LogiCommandId { get; init; }
+    /// <summary>Loudest sample as a percent of full scale (AudioLevel events). A number only, never audio.</summary>
+    public int? PeakPercent { get; init; }
+    /// <summary>Average loudness (RMS) as a percent of full scale (AudioLevel events).</summary>
+    public int? RmsPercent { get; init; }
+    /// <summary>Milliseconds the voice detector judged to be speech (AudioLevel events).</summary>
+    public long? VoicedMs { get; init; }
+}
+
+/// <summary>Running loudness figures for a stretch of audio. Separate from diagnostics so it is unit testable.</summary>
+public sealed class AudioLevelMeter
+{
+    int peak; double sumSquares; long count;
+    public void Add(ReadOnlySpan<short> samples)
+    {
+        foreach (short v in samples)
+        {
+            int a = v == short.MinValue ? 32768 : Math.Abs((int)v);
+            if (a > peak) peak = a;
+            sumSquares += (double)v * v;
+        }
+        count += samples.Length;
+    }
+    public int PeakPercent => (int)Math.Round(peak * 100.0 / 32768);
+    public int RmsPercent => count == 0 ? 0 : (int)Math.Round(Math.Sqrt(sumSquares / count) * 100.0 / 32768);
 }
 
 public interface IDiagnostics { void Record(DiagnosticEvent e); }

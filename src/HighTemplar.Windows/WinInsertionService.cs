@@ -37,7 +37,9 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
         if (plan.Strategy == InsertionStrategy.CopyOnly)
             return new(InsertionOutcome.CopiedOnly, plan.Reason, plan.Strategy, Message: plan.Explanation);
 
-        SendChord(plan.Chord);
+        if (!SendChord(plan.Chord))
+            return new(InsertionOutcome.CopiedOnly, ReasonCode.InsertionFailed, plan.Strategy,
+                Message: "Windows blocked the paste keystrokes (the destination may run as administrator). The text is on the clipboard: press Ctrl+V.");
         var decision = ClipboardPolicies.Decide(request.Policy, before.HadNonTextContent, InsertionOutcome.Unconfirmed);
         return new(InsertionOutcome.Unconfirmed, ReasonCode.None, plan.Strategy, decision.Reason, decision.Explanation);
     }
@@ -53,7 +55,8 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
         return new(InsertionOutcome.Held, reason, InsertionStrategy.CopyOnly, Message: why);
     }
 
-    static void SendChord(PasteChord chord)
+    /// <summary>Sends the chord and returns false when Windows did not accept every key event (SendInput returns the count injected).</summary>
+    static bool SendChord(PasteChord chord)
     {
         ushort[] mods = chord switch { PasteChord.CtrlShiftV => [Native.VkControl, Native.VkShift], PasteChord.ShiftInsert => [Native.VkShift], _ => [Native.VkControl] };
         ushort key = chord == PasteChord.ShiftInsert ? Native.VkInsert : Native.VkV;
@@ -61,7 +64,8 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
         foreach (var m in mods) seq.Add(Key(m, false));
         seq.Add(Key(key, false)); seq.Add(Key(key, true));
         foreach (var m in mods.Reverse()) seq.Add(Key(m, true));
-        Native.SendInput((uint)seq.Count, seq.ToArray(), System.Runtime.InteropServices.Marshal.SizeOf<Native.Input>());
+        uint sent = Native.SendInput((uint)seq.Count, seq.ToArray(), System.Runtime.InteropServices.Marshal.SizeOf<Native.Input>());
+        return sent == seq.Count;
     }
 
     static Native.Input Key(ushort vk, bool up) => new() { Type = Native.InputKeyboard, Ki = new() { Vk = vk, Flags = up ? Native.KeyUp : 0 } };

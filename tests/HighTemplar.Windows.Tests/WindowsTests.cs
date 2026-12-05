@@ -31,7 +31,7 @@ public class HoldKeyWatcherTests
     public async Task Press_and_release_are_reported_once_each()
     {
         bool down = false; int pressed = 0, released = 0;
-        using var w = new HoldKeyWatcher(0x41, _ => down, TimeSpan.FromMilliseconds(5));
+        using var w = new HoldKeyWatcher(0x41, vk => down && vk == 0x41, TimeSpan.FromMilliseconds(5));
         w.Pressed += () => Interlocked.Increment(ref pressed);
         w.Released += () => Interlocked.Increment(ref released);
         w.Start();
@@ -107,7 +107,7 @@ public class HoldToTalkTests
     public async Task A_quick_tap_still_starts_before_it_stops_and_never_overlaps()
     {
         bool down = false; var rec = new Recorder();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => true);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => down && vk == 0x78, TimeSpan.FromMilliseconds(5)), rec, () => true);
         c.Start();
         await Task.Delay(30); down = true; await Task.Delay(25); down = false;
         for (int i = 0; i < 100; i++) { await c.Idle(); lock (rec.Calls) if (rec.Calls.Count == 2) break; await Task.Delay(20); }
@@ -118,7 +118,7 @@ public class HoldToTalkTests
     public async Task The_key_is_ignored_when_hold_style_is_not_selected()
     {
         bool down = false; var rec = new Recorder();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => false);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => down && vk == 0x78, TimeSpan.FromMilliseconds(5)), rec, () => false);
         c.Start();
         await Task.Delay(30); down = true; await Task.Delay(40); down = false; await Task.Delay(40);
         await c.Idle();

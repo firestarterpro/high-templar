@@ -68,6 +68,7 @@ public static class KeyNames
             "pause" => 0x13, "scrolllock" => 0x91, "insert" => 0x2D, "home" => 0x24, "end" => 0x23, "pageup" => 0x21, "pagedown" => 0x22,
             "space" => 0x20, "capslock" => 0x14, _ => 0
         };
+        if (HoldKeyWatcher.IsModifierKey(vk)) { vk = 0; return false; } // a modifier alone can never be a hold key: the watcher ignores any press made with one held
         return vk != 0;
     }
 }

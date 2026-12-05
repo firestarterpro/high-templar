@@ -43,7 +43,7 @@ public class ProtectionEvidenceTests
     public void An_unknown_class_with_no_focused_win32_control_is_unverified()
     {
         Assert.Equal((false, true), ControlHeuristics.ResolveProtection(TargetClass.Unknown, false, false, Unknown, true));
-        Assert.Equal((false, false), ControlHeuristics.ResolveProtection(TargetClass.Unknown, false, true, Unknown, true));
+        Assert.Equal((false, true), ControlHeuristics.ResolveProtection(TargetClass.Unknown, false, true, Unknown, true)); // UIA gave no answer for a host whose password boxes Win32 cannot see: fail closed
     }
 
     [Fact]

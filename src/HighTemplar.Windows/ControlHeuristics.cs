@@ -10,16 +10,25 @@ public static class ControlHeuristics
 
     /// <summary>
     /// Combines the Win32 password-style check with UI Automation evidence. Win32 alone cannot see a password box in a browser, an
-    /// Electron app or a WinUI window, so when UI Automation could not answer for one of those the destination is "unverified", which
-    /// the insertion planner treats as copy-only. Evidence that the field is NOT a password field (Known) always wins over the guess.
+    /// Electron app, a WinUI window or a custom-drawn toolkit, so when UI Automation could not answer for one of those the destination
+    /// is "unverified", which the insertion planner treats as copy-only. Only classes known to be classic Win32 hosts (their password
+    /// boxes ARE detected by style) keep the benefit of the doubt. A web-like window whose focused element is a generic container
+    /// (Pane, Group, ...) is unverified too: the real edit control is not exposed yet, so "IsPassword = false" says nothing.
     /// </summary>
     public static (bool Protected, bool Unverified) ResolveProtection(TargetClass cls, bool win32Password, bool hasFocusedControl, UiaEvidence? uia, bool uiaApplicable)
     {
         if (win32Password || uia is { Known: true, IsPassword: true }) return (true, false);
-        if (uia is { Known: true } || !uiaApplicable) return (false, false);
-        bool webLike = cls is TargetClass.BrowserEditable or TargetClass.ElectronEditor || (cls == TargetClass.Unknown && !hasFocusedControl);
-        return (false, webLike);
+        if (!uiaApplicable) return (false, false);
+        bool webLike = cls is TargetClass.BrowserEditable or TargetClass.ElectronEditor || (cls == TargetClass.Unknown);
+        if (uia is { Known: true }) return (false, webLike && !IsEditLike(uia.ControlType));
+        return (false, !IsClassicWin32Host(cls) && (webLike || !hasFocusedControl));
     }
+
+    /// <summary>Control types that can be a text field. A password box in a web page or WinUI window always reports Edit.</summary>
+    public static bool IsEditLike(string controlType) => controlType is "Edit" or "ComboBox" or "Document";
+
+    static bool IsClassicWin32Host(TargetClass cls) =>
+        cls is TargetClass.PlainEditor or TargetClass.Word or TargetClass.OutlookCompose or TargetClass.WindowsTerminal or TargetClass.LegacyTerminal;
 
     /// <summary>
     /// Fallback target class from the top-level window class when no app profile matches the process (for example a console host

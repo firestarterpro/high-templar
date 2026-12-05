@@ -29,7 +29,7 @@ public sealed record SegmenterOptions
     /// <summary>Clamps taken from the prototype's settings handlers.</summary>
     public SegmenterOptions Normalized() => this with
     {
-        PauseMs = Math.Clamp(PauseMs, 800, 3000),
+        PauseMs = Math.Clamp(PauseMs, 800, 10000),
         HardLimitMs = Math.Clamp(HardLimitMs, 10000, 55000),
         Sensitivity = Math.Clamp(Sensitivity, 0, 100)
     };
@@ -86,7 +86,7 @@ public sealed class SpeechSegmenter(SegmenterOptions options)
             return new(voiced, null);
         }
 
-        int pause = Math.Clamp(Math.Max(o.PauseMs, 1200) + Math.Min(800, detector.NoiseFloor * 2), 1200, 3000);
+        int pause = Math.Clamp(Math.Max(o.PauseMs, 1200) + Math.Min(800, detector.NoiseFloor * 2), 1200, 10800);
         if (o.CutOnPause && quietMs >= pause)
             return new(voiced, Emit(buffer.Count, SegmentCause.Pause, 0));
 

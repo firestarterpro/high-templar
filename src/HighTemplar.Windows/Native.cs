@@ -65,6 +65,8 @@ internal static class Native
     [DllImport("user32.dll")] public static extern int CountClipboardFormats();
     [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint fmt);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint fmt);
+    [DllImport("kernel32.dll")] public static extern nuint GlobalSize(nint mem);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("kernel32.dll")] public static extern nint GlobalAlloc(uint flags, nuint bytes);

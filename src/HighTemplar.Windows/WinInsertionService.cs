@@ -174,8 +174,10 @@ public sealed class WinInsertionService : IInsertionService
 
         bool hadNonText = clipboard.HasNonTextContent(); // metadata only: no open, no text copy
         // Previous plain text, taken only when the policy will put it back (never over images, files or rich content).
-        bool wantRestore = request.Policy == ClipboardPolicy.PreservePreviousText && plan.Strategy != InsertionStrategy.CopyOnly && !hadNonText;
-        string? previousText = wantRestore ? await clipboard.TryReadAsync(ct) : null;
+        // The previous clipboard (text, HTML, images, files) is copied whole; if that cannot be done faithfully the dictated text is kept instead.
+        var preserved = request.Policy == ClipboardPolicy.PreservePreviousText && plan.Strategy != InsertionStrategy.CopyOnly
+            ? await clipboard.TryPreserveAsync(ct) : null;
+        bool wantRestore = preserved is not null;
         if (!await clipboard.TryWriteAsync(request.Text, true, ct))
             return new(InsertionOutcome.Failed, ReasonCode.InsertionFailed, plan.Strategy,
                 Message: plan.Strategy == InsertionStrategy.CopyOnly
@@ -213,7 +215,7 @@ public sealed class WinInsertionService : IInsertionService
             await seams.Delay(seams.RestoreDelay, CancellationToken.None);
             if (clipboard.Sequence == written)
             {
-                bool restored = string.IsNullOrEmpty(previousText) ? await clipboard.TryClearAsync(CancellationToken.None) : await clipboard.TryWriteAsync(previousText, true, CancellationToken.None);
+                bool restored = await clipboard.TryRestoreAsync(preserved!, CancellationToken.None);
                 if (restored) return new(InsertionOutcome.Unconfirmed, ReasonCode.None, plan.Strategy, ReasonCode.ClipboardRestored, "Pasted. Your previous clipboard was put back.");
             }
         }

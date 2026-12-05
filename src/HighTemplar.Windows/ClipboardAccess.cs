@@ -22,6 +22,11 @@ internal interface IClipboardNative
     int FormatCount();
     bool FormatAvailable(uint format);
     uint Sequence();
+    /// <summary>Next format on the open clipboard after <paramref name="previous"/> (0 starts, 0 ends).</summary>
+    uint EnumFormat(uint previous);
+    nuint Size(nint mem);
+    void CopyOut(nint locked, byte[] destination);
+    void CopyIn(nint locked, byte[] source);
 }
 
 sealed class Win32ClipboardNative : IClipboardNative
@@ -42,6 +47,10 @@ sealed class Win32ClipboardNative : IClipboardNative
     public int FormatCount() => Native.CountClipboardFormats();
     public bool FormatAvailable(uint format) => Native.IsClipboardFormatAvailable(format);
     public uint Sequence() => Native.GetClipboardSequenceNumber();
+    public uint EnumFormat(uint previous) => Native.EnumClipboardFormats(previous);
+    public nuint Size(nint mem) => Native.GlobalSize(mem);
+    public void CopyOut(nint locked, byte[] destination) => Marshal.Copy(locked, destination, 0, destination.Length);
+    public void CopyIn(nint locked, byte[] source) => Marshal.Copy(source, 0, locked, source.Length);
 }
 
 /// <summary>
@@ -52,6 +61,10 @@ sealed class Win32ClipboardNative : IClipboardNative
 /// </summary>
 public sealed class ClipboardAccess
 {
+    /// <summary>A copy of every memory-backed format on the clipboard (text, HTML, images as DIB, file lists...), enough to put it back after a paste.</summary>
+    public sealed record Preserved(IReadOnlyList<(uint Format, byte[] Data)> Items);
+    const long PreserveLimitBytes = 32L * 1024 * 1024;
+
     public sealed record Snapshot(string? Text, bool HadNonTextContent, uint Sequence);
 
     /// <summary>Registered clipboard format names that tell Windows not to keep or sync a copy (Win+V history, cloud clipboard, monitors).</summary>
@@ -171,6 +184,90 @@ public sealed class ClipboardAccess
             return false;
         }
         finally { if (mem != 0) native.Free(mem); } // never opened, or cancelled while waiting
+    }
+
+    /// <summary>
+    /// Copies the clipboard so it can be restored. Returns null when it cannot be done faithfully (busy, a format that would not render,
+    /// GDI-only content, or more than 32 MB), in which case the caller keeps the dictated text instead of risking the user's clipboard.
+    /// </summary>
+    public async Task<Preserved?> TryPreserveAsync(CancellationToken ct = default)
+    {
+        for (int i = 0; i < Attempts; i++)
+        {
+            if (native.Open()) return PreserveOpened();
+            if (i < Attempts - 1) await delay(RetryDelay(i), ct).ConfigureAwait(false);
+        }
+        return null;
+    }
+
+    static bool IsGdiOrOwnerFormat(uint f) => f is 2 or 3 or 9 or 14 || (f >= 0x80 && f <= 0x8E) || (f >= 0x300 && f <= 0x3FF);
+
+    Preserved? PreserveOpened()
+    {
+        try
+        {
+            var items = new List<(uint, byte[])>();
+            long total = 0; bool skippedGdi = false, haveDib = false;
+            for (uint f = native.EnumFormat(0); f != 0; f = native.EnumFormat(f))
+            {
+                if (IsGdiOrOwnerFormat(f)) { skippedGdi = true; continue; }
+                nint h = native.GetData(f);
+                if (h == 0) return null;
+                long size = (long)native.Size(h);
+                total += size;
+                if (size <= 0 || total > PreserveLimitBytes) return null;
+                nint p = native.Lock(h);
+                if (p == 0) return null;
+                var bytes = new byte[size];
+                try { native.CopyOut(p, bytes); } finally { native.Unlock(h); }
+                items.Add((f, bytes));
+                if (f is 8 or 17) haveDib = true;
+            }
+            if (skippedGdi && !haveDib && items.Count == 0) return null;
+            return new Preserved(items);
+        }
+        catch (Exception) { return null; }
+        finally { native.Close(); }
+    }
+
+    /// <summary>Puts a preserved clipboard back (an empty one empties the clipboard). All memory is prepared before the clipboard is touched.</summary>
+    public async Task<bool> TryRestoreAsync(Preserved saved, CancellationToken ct = default)
+    {
+        if (saved.Items.Count == 0) return await TryClearAsync(ct).ConfigureAwait(false);
+        var blocks = new List<(uint Format, nint Mem)>();
+        try
+        {
+            foreach (var (format, data) in saved.Items)
+            {
+                nint mem = native.Alloc((nuint)data.Length);
+                if (mem == 0) return false;
+                nint p = native.Lock(mem);
+                if (p == 0) { native.Free(mem); return false; }
+                try { native.CopyIn(p, data); }
+                catch (Exception) { native.Unlock(mem); native.Free(mem); return false; }
+                native.Unlock(mem);
+                blocks.Add((format, mem));
+            }
+            for (int i = 0; i < Attempts; i++)
+            {
+                if (native.Open())
+                {
+                    try
+                    {
+                        if (!native.Empty()) return false;
+                        for (int b = 0; b < blocks.Count; b++)
+                        {
+                            if (native.SetData(blocks[b].Format, blocks[b].Mem) != 0) blocks[b] = (blocks[b].Format, 0); // ownership passed to the system
+                        }
+                        return true;
+                    }
+                    finally { native.Close(); }
+                }
+                if (i < Attempts - 1) await delay(RetryDelay(i), ct).ConfigureAwait(false);
+            }
+            return false;
+        }
+        finally { foreach (var (_, mem) in blocks) if (mem != 0) native.Free(mem); }
     }
 
     /// <summary>Empties the clipboard (used to put back a clipboard that was empty before a paste).</summary>

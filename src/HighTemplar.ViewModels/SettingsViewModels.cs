@@ -3,7 +3,7 @@ using HighTemplar.Engine;
 namespace HighTemplar.ViewModels;
 
 /// <summary>The settings the Settings page may edit. The adapter over the protected settings store lives next to the host.</summary>
-public sealed record EditableSettings(UsageCaps Caps, RecordingStyle Style, ClipboardPolicy ClipboardPolicy, bool UseOffline, bool Sounds, bool AutoMode, string Shortcut = "F9");
+public sealed record EditableSettings(UsageCaps Caps, RecordingStyle Style, ClipboardPolicy ClipboardPolicy, bool UseOffline, bool Sounds, bool AutoMode, string Shortcut = "F9", int PauseMs = 1600, bool SilenceStop = true);
 
 public interface ISettingsEditor
 {
@@ -21,11 +21,14 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
     public static readonly (int Min, int Max) TextTokens = (1_000, 10_000_000), TextRequests = (10, 100_000),
         AudioSeconds = (60, 86_400), ClipboardTokens = (100, 20_000);
     public static readonly (int Min, int Max) WarnPercentRange = (50, 95);
+    /// <summary>How long a silence must last before a take ends and is pasted (Tap with auto-stop, and hands-free).</summary>
+    public static readonly (int Min, int Max) PauseMsRange = (800, 10_000);
 
     int tokens, requests, audio, clipboard, warnPercent;
     RecordingStyle style;
     ClipboardPolicy policy;
-    bool offline, sounds, autoMode;
+    bool offline, sounds, autoMode, silenceStop = true;
+    int pauseMs = 1600;
     string message = "", shortcut = "F9";
     IReadOnlyList<string> errors = [];
 
@@ -36,6 +39,8 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
     public int WarnPercent { get => warnPercent; set => Set(ref warnPercent, value); }
     public RecordingStyle Style { get => style; set => Set(ref style, value); }
     public ClipboardPolicy ClipboardPolicy { get => policy; set => Set(ref policy, value); }
+    public int PauseMs { get => pauseMs; set => Set(ref pauseMs, value); }
+    public bool SilenceStop { get => silenceStop; set => Set(ref silenceStop, value); }
     public bool UseOffline { get => offline; set => Set(ref offline, value); }
     public bool Sounds { get => sounds; set => Set(ref sounds, value); }
     public bool AutoMode { get => autoMode; set => Set(ref autoMode, value); }
@@ -55,6 +60,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
         ClipboardTokenCap = s.Caps.ClipboardTokenCap;
         WarnPercent = (int)Math.Round(s.Caps.WarnFraction * 100);
         Style = s.Style; ClipboardPolicy = s.ClipboardPolicy; UseOffline = s.UseOffline; Sounds = s.Sounds; AutoMode = s.AutoMode; Shortcut = s.Shortcut;
+        PauseMs = s.PauseMs; SilenceStop = s.SilenceStop;
         Errors = []; Message = "";
     }
 
@@ -67,6 +73,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
         Check("Audio seconds per day", AudioSecondsPerDay, AudioSeconds);
         Check("Clipboard excerpt tokens", ClipboardTokenCap, ClipboardTokens);
         Check("Warning percent", WarnPercent, WarnPercentRange);
+        Check("Pause before a take ends (ms)", PauseMs, PauseMsRange);
         if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Pick a key that types nothing: F1 to F24, Pause, ScrollLock, Insert, Home, End, PageUp or PageDown. Letters, digits and Space are not allowed because they would start a recording while you type.");
         return list;
     }
@@ -82,7 +89,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
             TextTokensPerDay = TextTokensPerDay, TextRequestsPerDay = TextRequestsPerDay, AudioSecondsPerDay = AudioSecondsPerDay,
             ClipboardTokenCap = ClipboardTokenCap, WarnFraction = WarnPercent / 100.0
         };
-        editor.Save(new EditableSettings(caps, Style, ClipboardPolicy, UseOffline, Sounds, AutoMode, Shortcut.Trim()));
+        editor.Save(new EditableSettings(caps, Style, ClipboardPolicy, UseOffline, Sounds, AutoMode, Shortcut.Trim(), PauseMs, SilenceStop));
         Message = "Saved.";
         Saved?.Invoke();
         return true;
@@ -102,11 +109,11 @@ public sealed class SettingsEditorAdapter(HighTemplar.Persistence.ProtectedSetti
     public EditableSettings Load()
     {
         var p = store.Persisted;
-        return new(p.Caps, p.Style, p.ClipboardPolicy, p.UseOffline, p.Sounds, p.AutoMode, p.Shortcut);
+        return new(p.Caps, p.Style, p.ClipboardPolicy, p.UseOffline, p.Sounds, p.AutoMode, p.Shortcut, p.PauseMs, p.SilenceStop);
     }
 
     public void Save(EditableSettings s) => store.Update(p => p with
     {
-        Caps = s.Caps, Style = s.Style, ClipboardPolicy = s.ClipboardPolicy, UseOffline = s.UseOffline, Sounds = s.Sounds, AutoMode = s.AutoMode, Shortcut = s.Shortcut
+        Caps = s.Caps, Style = s.Style, ClipboardPolicy = s.ClipboardPolicy, UseOffline = s.UseOffline, Sounds = s.Sounds, AutoMode = s.AutoMode, Shortcut = s.Shortcut, PauseMs = s.PauseMs, SilenceStop = s.SilenceStop
     });
 }

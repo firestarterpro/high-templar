@@ -28,6 +28,7 @@ public sealed partial class SettingsWindow : Window
         TokensBox.Value = vm.TextTokensPerDay; RequestsBox.Value = vm.TextRequestsPerDay; AudioBox.Value = vm.AudioSecondsPerDay;
         ClipboardBox.Value = vm.ClipboardTokenCap; WarnBox.Value = vm.WarnPercent;
         ShortcutBox.Text = vm.Shortcut;
+        PauseBox.Value = vm.PauseMs / 1000.0; SilenceStopSwitch.IsOn = vm.SilenceStop;
         StyleBox.SelectedItem = vm.Style;
         AutoModeSwitch.IsOn = vm.AutoMode; OfflineSwitch.IsOn = vm.UseOffline; SoundsSwitch.IsOn = vm.Sounds;
         MessageText.Text = ""; ErrorText.Text = "";
@@ -54,6 +55,7 @@ public sealed partial class SettingsWindow : Window
         vm.TextTokensPerDay = Int(TokensBox.Value); vm.TextRequestsPerDay = Int(RequestsBox.Value); vm.AudioSecondsPerDay = Int(AudioBox.Value);
         vm.ClipboardTokenCap = Int(ClipboardBox.Value); vm.WarnPercent = Int(WarnBox.Value);
         vm.Shortcut = ShortcutBox.Text;
+        vm.PauseMs = double.IsNaN(PauseBox.Value) ? -1 : (int)Math.Round(PauseBox.Value * 1000);
         vm.Save();
         MessageText.Text = vm.Message;
         ErrorText.Text = string.Join("\n", vm.Errors);
@@ -67,5 +69,5 @@ public sealed partial class SettingsWindow : Window
     }
 
     void OnStyleChanged(object s, SelectionChangedEventArgs e) { if (!loading && StyleBox.SelectedItem is RecordingStyle v) vm.Style = v; }
-    void OnToggled(object s, RoutedEventArgs e) { if (!loading) { vm.AutoMode = AutoModeSwitch.IsOn; vm.UseOffline = OfflineSwitch.IsOn; vm.Sounds = SoundsSwitch.IsOn; } }
+    void OnToggled(object s, RoutedEventArgs e) { if (!loading) { vm.AutoMode = AutoModeSwitch.IsOn; vm.UseOffline = OfflineSwitch.IsOn; vm.Sounds = SoundsSwitch.IsOn; vm.SilenceStop = SilenceStopSwitch.IsOn; } }
 }

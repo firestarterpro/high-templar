@@ -15,3 +15,6 @@ publish/
 
 # Owner scratch folder with built binaries; never commit
 Recycle Bin/
+
+# Local-only licensed assets (private edition; commit only after both repos are private)
+Assets.local/

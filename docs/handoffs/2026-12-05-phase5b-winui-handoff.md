@@ -40,3 +40,11 @@ Date: 2026-12-05. Branch `feature/winui3-2-0` (draft PR 5). Follows `2026-12-05-
 
 ## Addendum 2: recovery wired to the transaction log
 `RecoveryViewModel` now also lists this session's `InsertionTransaction`s that need recovery (held, refused, unconfirmed, failed), with a copy action that goes through `IInsertionService.CopyAsync` (no key input). Text stays in memory only. Persisted takes are still limited to the last three by `RecentTranscripts.Capacity`; widening that window is an Engine decision for the other thread (the history store now supports retention). Tests: 315 main, 22 Windows.
+
+## Addendum 3: first Windows build and scripted smoke (2026-12-05, Windows PC)
+- **Built.** `dotnet build src/HighTemplar.WinUI -c Release -r win-x64` now succeeds (XAML compiles), and `HighTemplar.sln` builds with 0 errors. Two fixes were needed:
+  - `HudWindow.xaml.cs`: `AppWindow.ShowOnTop()` does not exist in Windows App SDK 1.6; now `AppWindow.Show(false)` (shows without activating).
+  - `HighTemplar.WinUI.csproj`: added `<EnableMsixTooling>true</EnableMsixTooling>`. Without it the PRI step looks for a Visual Studio-only task DLL and fails on a machine with only the .NET SDK.
+- **Tests.** One real Windows failure: `SurfacePipeTests.Hello_lens_and_a_pushed_change_round_trip_over_a_current_user_pipe` timed out. Cause: the pipe server used the default (unbuffered on Windows) pipe, so a pushed event blocked on the write gate until the client read it, stalling `NotifyChangedAsync`. Fixed by giving `SurfacePipeServer` 64 KB in/out buffers. Now 315 main + 22 Windows, all passing.
+- **Scripted smoke (launched the Release exe).** Process starts, stays up, UI thread responsive, main window title "High Templar: Psionic Storm". A second launch exits with code 0 and leaves the first running (single instance works). `CloseMainWindow` leaves the process alive (close hides to tray). The app was then stopped. Not checkable by script: tray icon visibility, HUD focus behavior, hotkeys, microphone, paste, and the password-field refusal.
+- Note: a standing PowerShell child enumerating windows from a script block hung; avoid `EnumWindows` callbacks from PowerShell in smoke scripts.

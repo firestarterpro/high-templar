@@ -24,7 +24,7 @@ public sealed partial class HudWindow : Microsoft.UI.Xaml.Window
     void Apply()
     {
         LabelText.Text = vm.Label;
-        if (vm.IsVisible) AppWindow.ShowOnTop(); // ShowOnTop does not activate the window
+        if (vm.IsVisible) AppWindow.Show(false); // Show(false) does not activate the window
         else AppWindow.Hide();
     }
 }

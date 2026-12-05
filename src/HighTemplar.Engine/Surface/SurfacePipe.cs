@@ -30,7 +30,8 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
             try
             {
                 pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 65536, 65536);
+                // Explicit buffers: on Windows the default is unbuffered, so a write blocks until the client reads and a slow surface would stall every notification.
                 await pipe.WaitForConnectionAsync(ct);
                 await Serve(pipe, ct);
             }

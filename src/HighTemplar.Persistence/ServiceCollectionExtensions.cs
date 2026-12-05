@@ -22,6 +22,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ITranscriptStore>(sp => sp.GetRequiredService<ProtectedTranscriptStore>());
         services.TryAddSingleton(sp => new ProtectedGlossaryStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Glossary, sp.GetRequiredService<IBlobProtector>())));
         services.TryAddSingleton<IGlossarySource>(sp => sp.GetRequiredService<ProtectedGlossaryStore>());
+        services.TryAddSingleton(sp => new ProtectedProjectCatalogStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Projects, sp.GetRequiredService<IBlobProtector>())));
+        services.TryAddSingleton<IProjectCatalog>(sp => sp.GetRequiredService<ProtectedProjectCatalogStore>());
         services.TryAddSingleton(sp =>
         {
             var store = new JsonUsageStore(sp.GetRequiredService<HighTemplarPaths>().Usage);

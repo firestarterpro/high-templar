@@ -11,6 +11,7 @@ public sealed record HighTemplarPaths(string Root)
     public string Settings => Path.Combine(Root, "settings.dat");
     public string Transcripts => Path.Combine(Root, "transcripts.dat");
     public string Glossary => Path.Combine(Root, "glossary.dat");
+    public string Projects => Path.Combine(Root, "projects.dat");
     public string Usage => Path.Combine(Root, "usage.json");
     public string MigrationMarker => Path.Combine(Root, "migration.json");
     public string Logs => Path.Combine(Root, "logs");

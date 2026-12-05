@@ -25,6 +25,39 @@ public sealed class ProtectedGlossaryStore(ProtectedFile file) : IGlossarySource
     }
 }
 
+/// <summary>
+/// Local project catalog for recognition and prompt context, in a protected file. Fed from the registry files or a Storage Index
+/// export; nothing here is committed. Reads never throw: a bad file yields an empty catalog.
+/// </summary>
+public sealed class ProtectedProjectCatalogStore(ProtectedFile file) : IProjectCatalog
+{
+    readonly object gate = new();
+    ProjectCatalogSnapshot? cached;
+
+    public ProjectCatalogSnapshot Current
+    {
+        get { lock (gate) { if (cached is not null) return cached; try { cached = file.Read<ProjectCatalogSnapshot>() ?? ProjectCatalogSnapshot.Empty; } catch (Exception) { cached = ProjectCatalogSnapshot.Empty; } return cached; } }
+    }
+
+    public void Save(ProjectCatalogSnapshot s) { lock (gate) { file.Write(s); cached = s; } }
+
+    /// <summary>Import a snapshot JSON (Storage Index export). Returns the reason, <see cref="ReasonCode.None"/> on success.</summary>
+    public ReasonCode ImportJson(string json)
+    {
+        var (s, reason) = ProjectCatalogSnapshot.Parse(json);
+        if (reason == ReasonCode.None) Save(s);
+        return reason;
+    }
+
+    /// <summary>Import registry markdown files (one project each). Returns (imported, skipped).</summary>
+    public (int Imported, int Skipped) ImportRegistry(IEnumerable<string> files, DateTimeOffset now)
+    {
+        var (s, skipped) = RegistryImporter.BuildSnapshot(files, now);
+        Save(s);
+        return (s.Projects.Count, skipped);
+    }
+}
+
 /// <summary>Counts only (no text). Plain JSON so the cap meter survives restarts.</summary>
 public sealed class JsonUsageStore(string path)
 {

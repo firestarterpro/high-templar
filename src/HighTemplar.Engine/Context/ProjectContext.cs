@@ -149,3 +149,11 @@ public sealed class StorageIndexContextSource(IProjectCatalog catalog) : IContex
         return Task.FromResult<IReadOnlyList<ContextItem>>(items);
     }
 }
+
+public static class VocabularyHintMerger
+{
+    /// <summary>Settings hints first (the owner's own), then catalog terms, deduped and capped. Providers degrade with long lists.</summary>
+    public static IReadOnlyList<string> Merge(IEnumerable<string> settingsHints, ICustomVocabularyProvider provider, string? project = null, int max = 100) =>
+        settingsHints.Concat(GlossaryVocabularyProvider.ToHints(provider.Terms(project), max)).Where(h => h.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList();
+}

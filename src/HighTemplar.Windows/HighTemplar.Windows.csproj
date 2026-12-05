@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>HighTemplar.Windows</RootNamespace>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Start cue shared with the prototype; trimmed at runtime to fit the 400 ms exclusion window. -->
+    <EmbeddedResource Include="..\..\Assets\start.wav" LogicalName="HighTemplar.Windows.start.wav" />
+  </ItemGroup>
+</Project>

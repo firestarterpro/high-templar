@@ -1,0 +1,42 @@
+using HighTemplar.Engine;
+
+namespace HighTemplar.Application;
+
+public sealed record ModeInfo(DictationMode Mode, string Name, bool IsCurrent);
+
+/// <summary>Use cases for recording and modes. Hotkeys, the palette and Logi Cool J all call these, never the coordinator directly.</summary>
+public sealed class DictationService(DictationCoordinator coordinator, ISettingsSource settings, ISettingsWriter writer)
+{
+    public DictationState State => coordinator.Machine.State;
+
+    /// <summary>Tap: starts when idle, stops when a tap/hands-free session runs.</summary>
+    public async Task<Result<Guid>> ToggleAsync(Guid? logiCommandId = null, CancellationToken ct = default)
+    {
+        if (coordinator.IsActive)
+        {
+            if (coordinator.ActiveStyle == RecordingStyle.Hold) return Result<Guid>.Fail(ReasonCode.AlreadyRunning, "Release hold-to-talk to stop.");
+            await coordinator.StopAsync();
+            return Result<Guid>.Success(Guid.Empty);
+        }
+        return await coordinator.StartAsync(settings.Current.Style == RecordingStyle.HandsFree ? RecordingStyle.HandsFree : RecordingStyle.Tap, logiCommandId, ct);
+    }
+
+    public Task<Result<Guid>> HoldStartAsync(Guid? logiCommandId = null, CancellationToken ct = default) =>
+        coordinator.StartAsync(RecordingStyle.Hold, logiCommandId, ct);
+
+    public async Task HoldStopAsync()
+    {
+        if (coordinator.ActiveStyle == RecordingStyle.Hold) await coordinator.StopAsync();
+    }
+
+    public Task<Result<Guid>> StartHandsFreeAsync(Guid? logiCommandId = null, CancellationToken ct = default) =>
+        coordinator.StartAsync(RecordingStyle.HandsFree, logiCommandId, ct);
+
+    public Task<SessionResult?> StopAsync() => coordinator.StopAsync();
+    public Task<SessionResult?> CancelAsync() => coordinator.CancelAsync();
+
+    public IReadOnlyList<ModeInfo> ListModes() =>
+        Enum.GetValues<DictationMode>().Select(m => new ModeInfo(m, m.ToString(), m == settings.Current.Mode)).ToList();
+
+    public void SelectMode(DictationMode mode) => writer.SetMode(mode);
+}

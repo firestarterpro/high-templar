@@ -62,6 +62,7 @@ public sealed class DictationCoordinator
 
     public DictationStateMachine Machine { get; }
     public bool IsActive { get { lock (gate) return session is not null; } }
+    public RecordingStyle? ActiveStyle { get { lock (gate) return session?.Style; } }
     public event Action<TakeResult>? TakeCompleted;
     public event Action<SessionResult>? SessionEnded;
 
@@ -129,6 +130,7 @@ public sealed class DictationCoordinator
         var process = ProcessAsync(s);
         await Task.WhenAll(pump, process);
         await s.Capture.DisposeAsync();
+        if (s.EndReason == ReasonCode.None && s.Takes.Count == 0) s.EndReason = ReasonCode.NoSpeechDetected;
 
         if (s.EndReason == ReasonCode.Cancelled) Machine.TryTransition(DictationState.Idle, ReasonCode.Cancelled);
         else if (Machine.State is DictationState.Listening) Machine.TryTransition(DictationState.Idle, s.EndReason);

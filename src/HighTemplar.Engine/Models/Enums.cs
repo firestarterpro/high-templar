@@ -99,5 +99,6 @@ public enum ReasonCode
     Cancelled = 600,
     PersistenceFailed,
     InvalidTransition,
-    AlreadyRunning
+    AlreadyRunning,
+    TranscriptNotFound
 }

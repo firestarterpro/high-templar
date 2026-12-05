@@ -97,3 +97,12 @@ public sealed class DefaultModeResolver(PreferenceBook? book = null) : IModeReso
     public DictationMode Resolve(string raw, string targetApp, DictationSettings s) =>
         ModeSelector.Select(raw, s.Mode, s.AutoMode, book, targetApp);
 }
+
+/// <summary>Provider choice and credentials. Implemented by the protected settings store; values are never logged.</summary>
+public interface IProviderSettings
+{
+    string GroqApiKey { get; }
+    bool UseOffline { get; }
+}
+
+public interface ISettingsWriter { void SetMode(DictationMode mode); }

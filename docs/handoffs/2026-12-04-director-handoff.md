@@ -90,3 +90,19 @@ Original next step (Phase 3, done): in the new project: the director (Opus 5.5, 
 
 - The prototype issues to fix (not carry) are listed in the Phase 2 map: the fixed 700 ms clipboard restore, Win+V history exposure, a failed rewrite dropping the raw text, punctuation-only pastes, and mid-word hard cuts.
 - Update the High Templar project record (`stacks-attacks/index/sources/proj-high-templar.md`) only when the verified state changes. It hasn't changed yet.
+
+
+## Director directive 2026-12-05: Logi Cool J functional companion
+
+Contract and spec are on this branch (merged from PR 6): `docs/contracts/logi-surface-v1.md`, `2026-12-05-logi-console-integration-spec.md`, `2026-12-05-logi-design-decisions-handoff.md`. Read them before the companion phase. Do not let this derail the WinUI functional build.
+
+- **Ownership.** High Templar owns dictation and session state, modes and one-shot modes, transcript content, last three takes, semantic chunking (Storm Lens data), selection, transformations and derived previews, insertion, clipboard policy, usage, privacy state and diagnostics. Logi Cool J owns MX console input, physical page manifests, key rendering, dial and roller interpretation, device connection and hardware feedback. The protocol is views plus intents, never physical pages.
+- **Five initial surfaces:** Modes, Takes, Storm Lens, Selected Text, Session/Status.
+- **Storm Lens.** Grid Lens is required: surface-sized cells, stable opaque ids tied to an exact text version; select, move, page, copy, insert, derived transform, open in Command Center. Range Lens is capability-gated: ship it only if cheap, else advertise it unavailable and ship single selection. Focus Lens is reserved for the Fable phase.
+- **Transcript safety.** High Templar is authoritative. Logi must never parse transcript semantics, create chunk boundaries, rewrite or persist transcript text, or decide insertion safety. Raw stays durable; transforms make derived versions; no keypad action replaces source text in v1.
+- **IPC.** Run the bounded transport spike first; named pipes are a candidate, not a given. Contract needs handshake and version negotiation, capabilities, reconnect and resubscribe, request/response intents, state events, sensitive-body handling, privacy blank, synthetic fixtures. No shared mutable files or simulated shortcuts as the primary path.
+- **Hardware.** Do not require a big-dial press (must work mapped to a Dialpad button). Encode no Options+/dynamic-folder lifecycle assumptions.
+- **Test policy.** Before asking for physical testing, check existing evidence, read-only inspection, unit/simulation/integration tests, deterministic readback and automatic rollback. Ask only for irreducibly physical behavior.
+- **Order.** Engine/Application/Persistence, Windows reliability, Command Center, passive Storm HUD, Invocation Palette, transcript recovery, mode system, insertion/target compatibility, diagnostics, then the companion endpoint. Fable stays last: after acceptance, stop and write the bounded design handoff. Fable does not redefine engine, Windows or IPC architecture.
+- **GitHub.** Keep the contract on the functional branch; do not merge unfinished work to main for visibility. At the checkpoint, test once, update GitHub and report: phase, implemented companion capabilities, advertised-unavailable capabilities, tests and evidence, remaining owner-only observations, exact stopping point before Fable.
+- **Gap noted:** the engine has no chunk or selection model yet. It belongs to the companion phase (`StormLens` in Engine, fed by `Transcript`).

@@ -10,6 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 2.0 projects live under src/ and tests/; keep them out of the prototype compile. -->
+    <Compile Remove="src/**;tests/**" />
     <EmbeddedResource Include="Assets/templar.ico;Assets/start.wav;Assets/stop.wav" />
   </ItemGroup>
   <ItemGroup>

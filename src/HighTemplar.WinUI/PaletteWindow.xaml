@@ -1,0 +1,11 @@
+<Window x:Class="HighTemplar.WinUI.PaletteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Invocation Palette">
+  <Grid Padding="12" RowSpacing="8">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <TextBox x:Name="QueryBox" PlaceholderText="Type a mode or action" TextChanged="OnQueryChanged" KeyDown="OnQueryKeyDown"/>
+    <ListView x:Name="Results" Grid.Row="1" SelectionMode="Single" DisplayMemberPath="Title" IsItemClickEnabled="True" ItemClick="OnItemClick"/>
+    <TextBlock x:Name="StatusText" Grid.Row="2" Opacity="0.7"/>
+  </Grid>
+</Window>

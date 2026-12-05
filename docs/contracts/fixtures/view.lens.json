@@ -1,0 +1,63 @@
+{
+  "textRef": {
+    "transcriptId": "<guid>",
+    "field": "transformed",
+    "version": "<version>"
+  },
+  "layout": "grid",
+  "rows": 2,
+  "cols": 2,
+  "pageIndex": 0,
+  "pageCount": 1,
+  "chunkCount": 4,
+  "hasPrevious": false,
+  "hasNext": false,
+  "live": false,
+  "protected": false,
+  "cells": [
+    {
+      "r": 0,
+      "c": 0,
+      "chunkId": "<chunk>",
+      "index": 0,
+      "text": "Synthetic second take for the",
+      "truncated": false,
+      "role": "selected",
+      "continuesFromPrevious": false,
+      "continuesToNext": true
+    },
+    {
+      "r": 0,
+      "c": 1,
+      "chunkId": "<chunk>",
+      "index": 1,
+      "text": "keypad grid.",
+      "truncated": false,
+      "role": "chunk",
+      "continuesFromPrevious": true,
+      "continuesToNext": false
+    },
+    {
+      "r": 1,
+      "c": 0,
+      "chunkId": "<chunk>",
+      "index": 2,
+      "text": "It is long enough to need a few",
+      "truncated": false,
+      "role": "chunk",
+      "continuesFromPrevious": false,
+      "continuesToNext": true
+    },
+    {
+      "r": 1,
+      "c": 1,
+      "chunkId": "<chunk>",
+      "index": 3,
+      "text": "cells. Third sentence here!",
+      "truncated": false,
+      "role": "chunk",
+      "continuesFromPrevious": true,
+      "continuesToNext": false
+    }
+  ]
+}

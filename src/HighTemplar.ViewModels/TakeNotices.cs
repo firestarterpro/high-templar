@@ -12,6 +12,7 @@ public static class TakeNotices
     {
         TakeOutcome.Inserted => null,
         TakeOutcome.Cancelled => null,
+        TakeOutcome.InsertionUnconfirmed when take.Reason == ReasonCode.ClipboardRestored => "Pasted. Windows can't confirm it landed; your previous clipboard was put back. Use Insert again if it did not.",
         TakeOutcome.InsertionUnconfirmed => "Pasted. Windows can't confirm it landed; the text is also on the clipboard (Ctrl+V).",
         TakeOutcome.CopiedOnly => "Copied to the clipboard only. Press Ctrl+V where you want it.",
         TakeOutcome.Held => HeldMessage(take.Reason == ReasonCode.TransformFailed && take.Transcript?.TransformReason == ReasonCode.ProviderLimitReached ? ReasonCode.ProviderLimitReached : take.Reason),

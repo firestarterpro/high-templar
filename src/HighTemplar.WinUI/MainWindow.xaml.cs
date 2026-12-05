@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         vm.PropertyChanged += (_, _) => RequestMirror();
         vm.Usage.PropertyChanged += (_, _) => RequestMirror();
+        vm.Hud.PropertyChanged += (_, _) => RequestMirror();
         vm.Modes.CollectionChanged += (_, _) => RequestMirror();
         vm.Takes.CollectionChanged += (_, _) => RequestMirror();
     }
@@ -38,6 +39,7 @@ public sealed partial class MainWindow : Window
         refreshing = true;
         var selected = SelectedTake();
         StatusText.Text = vm.Status;
+        StateText.Text = vm.Hud.State == DictationState.Idle && !vm.Hud.ShowsNotice ? "Ready" : vm.Hud.Label;
         var modes = vm.Modes.ToList();
         ModesList.ItemsSource = modes;
         ModesList.SelectedItem = modes.FirstOrDefault(m => m.IsCurrent);
@@ -49,6 +51,17 @@ public sealed partial class MainWindow : Window
         TokenBar.Value = vm.Usage.TextTokenPercent;
         refreshing = false;
     }
+
+    Action<bool>? setCopy, setHud;
+
+    /// <summary>Connects the two option switches to stored settings. Initial values are shown without firing the change handlers.</summary>
+    public void BindOptions(bool copy, bool hud, Action<bool> onCopy, Action<bool> onHud)
+    {
+        refreshing = true; CopySwitch.IsOn = copy; HudSwitch.IsOn = hud; refreshing = false;
+        setCopy = onCopy; setHud = onHud;
+    }
+    void OnCopySwitch(object s, RoutedEventArgs e) { if (!refreshing) setCopy?.Invoke(CopySwitch.IsOn); }
+    void OnHudSwitch(object s, RoutedEventArgs e) { if (!refreshing) setHud?.Invoke(HudSwitch.IsOn); }
 
     async void OnToggle(object s, RoutedEventArgs e) => await vm.ToggleAsync();
     async void OnCancel(object s, RoutedEventArgs e) => await vm.CancelAsync();

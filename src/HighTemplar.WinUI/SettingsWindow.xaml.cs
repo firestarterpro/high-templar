@@ -18,7 +18,6 @@ public sealed partial class SettingsWindow : Window
         vm = viewModel;
         InitializeComponent();
         StyleBox.ItemsSource = Enum.GetValues<RecordingStyle>();
-        ClipboardBoxPolicy.ItemsSource = Enum.GetValues<ClipboardPolicy>();
         Reload();
     }
 
@@ -29,7 +28,7 @@ public sealed partial class SettingsWindow : Window
         TokensBox.Value = vm.TextTokensPerDay; RequestsBox.Value = vm.TextRequestsPerDay; AudioBox.Value = vm.AudioSecondsPerDay;
         ClipboardBox.Value = vm.ClipboardTokenCap; WarnBox.Value = vm.WarnPercent;
         ShortcutBox.Text = vm.Shortcut;
-        StyleBox.SelectedItem = vm.Style; ClipboardBoxPolicy.SelectedItem = vm.ClipboardPolicy;
+        StyleBox.SelectedItem = vm.Style;
         AutoModeSwitch.IsOn = vm.AutoMode; OfflineSwitch.IsOn = vm.UseOffline; SoundsSwitch.IsOn = vm.Sounds;
         MessageText.Text = ""; ErrorText.Text = "";
         ShowKeyState();
@@ -68,6 +67,5 @@ public sealed partial class SettingsWindow : Window
     }
 
     void OnStyleChanged(object s, SelectionChangedEventArgs e) { if (!loading && StyleBox.SelectedItem is RecordingStyle v) vm.Style = v; }
-    void OnPolicyChanged(object s, SelectionChangedEventArgs e) { if (!loading && ClipboardBoxPolicy.SelectedItem is ClipboardPolicy v) vm.ClipboardPolicy = v; }
     void OnToggled(object s, RoutedEventArgs e) { if (!loading) { vm.AutoMode = AutoModeSwitch.IsOn; vm.UseOffline = OfflineSwitch.IsOn; vm.Sounds = SoundsSwitch.IsOn; } }
 }

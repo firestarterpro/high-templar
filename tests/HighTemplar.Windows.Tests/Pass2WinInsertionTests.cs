@@ -48,6 +48,27 @@ public class Pass2WinInsertionTests
     }
 
     [Fact]
+    public async Task Preserve_previous_policy_puts_the_previous_clipboard_text_back_after_the_paste()
+    {
+        var rig = new Rig();
+        rig.Native.Stored = "my earlier clipboard";
+        var r = await rig.Build().InsertAsync(Req(ClipboardPolicy.PreservePreviousText), default);
+        Assert.Equal(new[] { PasteChord.CtrlV }, rig.Sent);
+        Assert.Equal(InsertionOutcome.Unconfirmed, r.Outcome);
+        Assert.Equal(ReasonCode.ClipboardRestored, r.ClipboardReason);
+        Assert.Equal("my earlier clipboard", rig.Native.Stored);
+    }
+
+    [Fact]
+    public async Task Keep_dictated_policy_leaves_the_dictated_text_on_the_clipboard()
+    {
+        var rig = new Rig();
+        rig.Native.Stored = "my earlier clipboard";
+        await rig.Build().InsertAsync(Req(ClipboardPolicy.KeepDictatedText), default);
+        Assert.Equal("synthetic dictated words", rig.Native.Stored);
+    }
+
+    [Fact]
     public async Task An_alt_key_that_stays_down_stops_the_paste_and_leaves_the_text_on_the_clipboard()
     {
         var rig = new Rig { KeyDown = vk => vk == Native.VkMenu };

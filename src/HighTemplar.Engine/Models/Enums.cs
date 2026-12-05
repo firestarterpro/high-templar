@@ -116,5 +116,8 @@ public enum ReasonCode
     ResearchUnavailable,
     CredentialUnavailable,
     UnsupportedIntent,
-    VersionMismatch
+    VersionMismatch,
+
+    // Appended last so stored numeric codes keep their values
+    ClipboardRestored = 800
 }

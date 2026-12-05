@@ -509,7 +509,7 @@ public sealed class DictationCoordinator
             return result.Outcome switch
             {
                 InsertionOutcome.Confirmed => Finish(TakeOutcome.Inserted, ReasonCode.None, transcript, result.Outcome, result.Strategy),
-                InsertionOutcome.Unconfirmed => Finish(TakeOutcome.InsertionUnconfirmed, ReasonCode.InsertionUnconfirmed, transcript, result.Outcome, result.Strategy),
+                InsertionOutcome.Unconfirmed => Finish(TakeOutcome.InsertionUnconfirmed, result.ClipboardReason == ReasonCode.ClipboardRestored ? ReasonCode.ClipboardRestored : ReasonCode.InsertionUnconfirmed, transcript, result.Outcome, result.Strategy),
                 InsertionOutcome.CopiedOnly => Finish(TakeOutcome.CopiedOnly, result.Reason == ReasonCode.None ? ReasonCode.CopiedOnly : result.Reason, transcript, result.Outcome, result.Strategy),
                 InsertionOutcome.Refused or InsertionOutcome.Held => Finish(TakeOutcome.Held, result.Reason, transcript, result.Outcome, result.Strategy),
                 _ => Finish(TakeOutcome.Failed, result.Reason == ReasonCode.None ? ReasonCode.InsertionFailed : result.Reason, transcript, result.Outcome, result.Strategy)

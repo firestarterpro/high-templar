@@ -13,6 +13,8 @@ internal sealed class InsertionSeams
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
     /// <summary>How long to wait for physically held Alt/Shift/Win (and Ctrl when the chord has none) to be released before pasting.</summary>
     public TimeSpan ModifierWait { get; init; } = TimeSpan.FromMilliseconds(400);
+    /// <summary>How long the target gets to read the clipboard after the paste keystroke before the previous clipboard text is put back.</summary>
+    public TimeSpan RestoreDelay { get; init; } = TimeSpan.FromMilliseconds(400);
     public TimeSpan ModifierPoll { get; init; } = TimeSpan.FromMilliseconds(10);
     /// <summary>
     /// Safety net around an inserter that does not bound itself. It must stay longer than the inserter's own single bound
@@ -171,6 +173,9 @@ public sealed class WinInsertionService : IInsertionService
             plan = plan with { Strategy = InsertionStrategy.ClipboardPaste, Chord = PasteChord.CtrlV };
 
         bool hadNonText = clipboard.HasNonTextContent(); // metadata only: no open, no text copy
+        // Previous plain text, taken only when the policy will put it back (never over images, files or rich content).
+        bool wantRestore = request.Policy == ClipboardPolicy.PreservePreviousText && plan.Strategy != InsertionStrategy.CopyOnly && !hadNonText;
+        string? previousText = wantRestore ? await clipboard.TryReadAsync(ct) : null;
         if (!await clipboard.TryWriteAsync(request.Text, true, ct))
             return new(InsertionOutcome.Failed, ReasonCode.InsertionFailed, plan.Strategy,
                 Message: plan.Strategy == InsertionStrategy.CopyOnly
@@ -201,6 +206,17 @@ public sealed class WinInsertionService : IInsertionService
         if (!seams.SendChord(plan.Chord))
             return new(InsertionOutcome.CopiedOnly, ReasonCode.InsertionFailed, plan.Strategy,
                 Message: "Windows blocked the paste keystrokes (the destination may run as administrator). The text is on the clipboard: press Ctrl+V.");
+        if (wantRestore)
+        {
+            // Give the target a moment to read the clipboard, then put the previous text back, but only if nothing else changed the clipboard meanwhile.
+            uint written = clipboard.Sequence;
+            await seams.Delay(seams.RestoreDelay, CancellationToken.None);
+            if (clipboard.Sequence == written)
+            {
+                bool restored = string.IsNullOrEmpty(previousText) ? await clipboard.TryClearAsync(CancellationToken.None) : await clipboard.TryWriteAsync(previousText, true, CancellationToken.None);
+                if (restored) return new(InsertionOutcome.Unconfirmed, ReasonCode.None, plan.Strategy, ReasonCode.ClipboardRestored, "Pasted. Your previous clipboard was put back.");
+            }
+        }
         var decision = ClipboardPolicies.Decide(request.Policy, hadNonText, InsertionOutcome.Unconfirmed);
         return new(InsertionOutcome.Unconfirmed, ReasonCode.None, plan.Strategy, decision.Reason, decision.Explanation);
     }

@@ -132,7 +132,7 @@ Gemini research (2026-12-05): saved as `2026-12-05-gemini-research-pass.md`, lab
 
 Direction: borrow proven subsystem ideas from Handy (local speech mechanics), do not merge or embed the Handy app (Tauri/Rust/React) and do not copy its UI. High Templar keeps its stronger Windows control (UIA, target inspection, protected fields, insertion fallbacks), WinUI app, Logi Cool J endpoint and project-aware modes.
 
-**License gate (open):** this session has no access to the Handy repository, so its license is unverified. Before borrowing any Handy code or distinctive structure, check its license and record it here. Ideas and public documentation are fine; copied code is not until cleared.
+**License (coordinator lookup of Handy's README, 2026-12-05; I could not read the repo myself, so this is second-hand and should be confirmed in the LICENSE file before any code is copied):** the code is MIT licensed; Handy's name, logo, icon and brand assets are not open source. Rules: any borrowed code keeps the MIT notice and attribution (record it in a `THIRD-PARTY-NOTICES` file), and no Handy branding is used. Ideas and public documentation need no notice.
 
 **Contracts added now** (`src/HighTemplar.Engine/Pipeline/ExtensionContracts.cs`, 231 tests pass), reusing what exists:
 1 and 3. `ITranscriptionProvider` and `TranscriptionRequest` already exist; `TranscriptionResult` added (text, stage, language, warnings) with `FromText`. Existing providers are unchanged.

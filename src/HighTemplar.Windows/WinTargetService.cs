@@ -5,7 +5,7 @@ using HighTemplar.Engine;
 namespace HighTemplar.Windows;
 
 /// <summary>Captures and observes the foreground window as <see cref="TargetInfo"/> evidence. Control-level evidence (UIA) is a later refinement.</summary>
-public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null) : ITargetService
+public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null, IUiaProbe? uia = null) : ITargetService
 {
     public Task<TargetInfo> CaptureAsync(CancellationToken ct) => Task.FromResult(Read(Native.GetForegroundWindow()));
 
@@ -24,6 +24,7 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
         var profile = AppProfiles.Find(name, profiles);
         var (control, isPassword) = FocusedControl(hwnd);
+        var ev = pid == ownProcessId ? null : uia?.ReadFocused();
         return new()
         {
             WindowHandle = hwnd,
@@ -34,7 +35,8 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             IsElevated = IsElevated((int)pid),
             SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
             ControlKey = control,
-            IsProtectedField = isPassword,
+            IsProtectedField = isPassword || ev is { Known: true, IsPassword: true },
+            SupportsUiaValue = ev is { Known: true, SupportsValueWrite: true },
             IsHighTemplar = pid == ownProcessId,
         };
     }

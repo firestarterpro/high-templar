@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighTemplar.Tests", "tests\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighTemplar.Windows.Tests", "tests\HighTemplar.Windows.Tests\HighTemplar.Windows.Tests.csproj", "{E6B17BA7-6A1E-4030-89C3-15AA97BC9251}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighTemplar.Windows.Uia", "src\HighTemplar.Windows.Uia\HighTemplar.Windows.Uia.csproj", "{6ABC7108-F537-40BD-AAD5-11BBFA4E7424}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -46,6 +48,10 @@ Global
 		{E6B17BA7-6A1E-4030-89C3-15AA97BC9251}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E6B17BA7-6A1E-4030-89C3-15AA97BC9251}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E6B17BA7-6A1E-4030-89C3-15AA97BC9251}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6ABC7108-F537-40BD-AAD5-11BBFA4E7424}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6ABC7108-F537-40BD-AAD5-11BBFA4E7424}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6ABC7108-F537-40BD-AAD5-11BBFA4E7424}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6ABC7108-F537-40BD-AAD5-11BBFA4E7424}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{53275A2D-9445-4EE1-A48B-211C85FD5817} = {38BEEE0B-AF92-4E37-BC49-D613AC0EF7BD}
@@ -53,5 +59,6 @@ Global
 		{D5334878-BC76-413E-9F7B-003ABC215B09} = {38BEEE0B-AF92-4E37-BC49-D613AC0EF7BD}
 		{FBC55A57-7D11-4984-B96C-882FC97DFABA} = {5F2440A1-5ECC-4C6B-B868-5DF4F7A48720}
 		{E6B17BA7-6A1E-4030-89C3-15AA97BC9251} = {5F2440A1-5ECC-4C6B-B868-5DF4F7A48720}
+		{6ABC7108-F537-40BD-AAD5-11BBFA4E7424} = {38BEEE0B-AF92-4E37-BC49-D613AC0EF7BD}
 	EndGlobalSection
 EndGlobal

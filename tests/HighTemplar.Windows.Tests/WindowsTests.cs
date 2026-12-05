@@ -47,3 +47,18 @@ public class ControlHeuristicsTests
     public void Password_edits_are_detected_by_class_and_style(string cls, long style, bool expected) =>
         Assert.Equal(expected, ControlHeuristics.IsPasswordEdit(cls, style));
 }
+
+public class UiaWiringTests
+{
+    sealed class FakeUia(UiaEvidence e) : IUiaProbe { public UiaEvidence ReadFocused() => e; }
+
+    [Fact]
+    public void Unknown_uia_evidence_is_never_treated_as_a_password_or_a_writable_field()
+    {
+        var unknown = new UiaEvidence(false, true, true, "");
+        Assert.False(unknown is { Known: true, IsPassword: true });
+        Assert.False(unknown is { Known: true, SupportsValueWrite: true });
+        Assert.True(new UiaEvidence(true, true, false, "Edit") is { Known: true, IsPassword: true });
+        Assert.NotNull(new FakeUia(unknown).ReadFocused());
+    }
+}

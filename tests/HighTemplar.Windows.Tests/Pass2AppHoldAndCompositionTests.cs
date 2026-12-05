@@ -38,7 +38,7 @@ public class Pass2AppHoldToTalkTests
         volatile_down = false;
         var hold = new Hold(Result<Guid>.Fail(ReasonCode.AudioDeviceUnavailable, "No input device."));
         var failures = new List<ReasonCode>();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => vk == 0x78 && volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
         c.StartFailed += r => { lock (failures) failures.Add(r); };
         c.Start();
         await Task.Delay(20);
@@ -58,7 +58,7 @@ public class Pass2AppHoldToTalkTests
         volatile_down = false;
         var hold = new Hold(Result<Guid>.Fail(ReasonCode.AlreadyRunning, "running"));
         var failures = new List<ReasonCode>();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => vk == 0x78 && volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
         c.StartFailed += failures.Add;
         c.Start();
         await Task.Delay(20);
@@ -73,7 +73,7 @@ public class Pass2AppHoldToTalkTests
     {
         volatile_down = false;
         var hold = new Hold();
-        var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
+        var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => vk == 0x78 && volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
         c.Start();
         await Task.Delay(20);
         volatile_down = true; await WaitFor(() => hold.Count("start") == 1);
@@ -91,7 +91,7 @@ public class Pass2AppHoldToTalkTests
     {
         volatile_down = false;
         var hold = new Hold();
-        var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
+        var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => vk == 0x78 && volatile_down, TimeSpan.FromMilliseconds(5)), hold, () => true);
         c.Start(); c.Dispose();
         await c.Idle();
         Assert.Empty(hold.Calls);

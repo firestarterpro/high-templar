@@ -45,6 +45,7 @@ public static class TakeNotices
     {
         ReasonCode.ProviderNotConfigured => "No Groq key is set. Open Settings, paste your key and Save, or turn on offline transcription.",
         ReasonCode.ProviderAuth => "Groq rejected the key. Open Settings and paste a valid key.",
+        ReasonCode.DailyCapReached => "Today's audio cap is reached. Raise it in Settings or turn on offline transcription.",
         ReasonCode.ProviderRateLimited => "Groq's limit was reached. Try again in a minute.",
         ReasonCode.ProviderTimeout or ReasonCode.ProviderNetwork or ReasonCode.ProviderUnavailable => "Could not reach Groq. Check the connection and try again.",
         ReasonCode.OfflineEngineMissing or ReasonCode.OfflineEngineFailed => "Offline transcription is not working. Check the Offline folder.",

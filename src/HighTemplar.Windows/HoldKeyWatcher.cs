@@ -62,5 +62,5 @@ public sealed class HoldKeyWatcher(int virtualKey, Func<int, bool>? isDown = nul
         try { handler?.Invoke(); } catch (Exception) { } // a throwing subscriber must not end the watch loop
     }
 
-    public void Dispose() => cts.Cancel();
+    public void Dispose() { try { cts.Cancel(); } finally { cts.Dispose(); } }
 }

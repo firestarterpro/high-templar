@@ -150,13 +150,12 @@ public partial class App : Microsoft.UI.Xaml.Application
 
         // Tray: menu ids are positions in the current menu, resolved back to commands here.
         tray = new TrayIcon("High Templar: Psionic Storm", Path.Combine(AppContext.BaseDirectory, "Assets", "templar.ico"),
-            () => trayVm.BuildMenu().Select((m, i) => new TrayEntry(i + 1, m.Title, m.Enabled)).ToList());
+            () => trayVm.BuildMenu().Select((m, i) => new TrayEntry(i + 1, m.Title, m.Enabled, m.Command)).ToList());
         tray.Opened += () => main.DispatcherQueue.TryEnqueue(ShowMain);
-        tray.CommandChosen += id => main.DispatcherQueue.TryEnqueue(async () =>
+        // The command comes from the entry that was displayed, not from a fresh menu, so a menu that changed while it was open cannot run a different item.
+        tray.EntryChosen += entry => main.DispatcherQueue.TryEnqueue(async () =>
         {
-            var menu = trayVm.BuildMenu();
-            if (id < 1 || id > menu.Count) return;
-            switch (menu[id - 1].Command)
+            switch (entry.Command)
             {
                 case "toggle": await vm.ToggleAsync(); break;
                 case "cancel": await vm.CancelAsync(); break;
@@ -168,6 +167,8 @@ public partial class App : Microsoft.UI.Xaml.Application
                 case "quit": Quit(); break;
             }
         });
+
+        if (Services.GetService<IAudioSource>() is WaveInAudioSource wave) wave.DeviceFallback += text => vm.ShowNotice(text);
 
         StartSurface();
     }

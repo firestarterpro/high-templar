@@ -126,3 +126,24 @@ Open until a single focused Gemini verification pass answers: (1) exact models f
 Engine consequence: model the generic layers as interfaces (`IContextSource`, `IResearchSource`, `IPromptBuilder`, `ISelectedChunkEditor`, `IUsageReporter`) with Gemini as one optional implementation. Define them in step 2, not before WinUI is done.
 
 Gemini research (2026-12-05): saved as `2026-12-05-gemini-research-pass.md`, labeled Gemini-sourced and unverified. It feeds the Gemini adapter stage only; no wiring before that stage and the owner's approval. Apply its rules to the interfaces now: 402 non-retryable and 429 fallback-worthy, `store:false`, inline audio only, `source_text` edits only on already-captured text.
+
+
+## Handy-informed directive 2026-12-05 (owner)
+
+Direction: borrow proven subsystem ideas from Handy (local speech mechanics), do not merge or embed the Handy app (Tauri/Rust/React) and do not copy its UI. High Templar keeps its stronger Windows control (UIA, target inspection, protected fields, insertion fallbacks), WinUI app, Logi Cool J endpoint and project-aware modes.
+
+**License gate (open):** this session has no access to the Handy repository, so its license is unverified. Before borrowing any Handy code or distinctive structure, check its license and record it here. Ideas and public documentation are fine; copied code is not until cleared.
+
+**Contracts added now** (`src/HighTemplar.Engine/Pipeline/ExtensionContracts.cs`, 231 tests pass), reusing what exists:
+1 and 3. `ITranscriptionProvider` and `TranscriptionRequest` already exist; `TranscriptionResult` added (text, stage, language, warnings) with `FromText`. Existing providers are unchanged.
+2. `IVoiceActivityDetector` plus `PassThroughVad` default (Silero is later).
+5. `TranscriptStage`: LivePreview, Raw, Final, Transformed.
+6. `InsertionTransaction` (target, intended text, strategy, outcome, recovery text, previous clipboard text held in memory only, `NeedsRecovery`). `WinInsertionService` is not yet changed to emit it.
+7. `ITranscriptHistoryStore` (retention count, audio retention off by default, clear). `ProtectedTranscriptStore` does not implement it yet.
+8. `ICustomVocabularyProvider` with `GlossaryVocabularyProvider` over the existing glossary; `ToHints` caps and dedupes.
+9. `ProviderCapabilities` and optional `IProviderCapabilitySource`.
+10. `ChunkRef` (transcript id, text version, chunk id): opaque, for the Logi surface.
+
+**Companion phase (experiments, not unconditional dependencies):** Parakeet V3 provider spike, Silero VAD, local recoverable history, Storage Index vocabulary, provider-selection controls, selected-chunk voice editing, Logi mappings, and one bounded hardware comparison against offline Whisper (warm-start and final latency, project-name accuracy, CPU and memory, short versus long, vocabulary behavior).
+
+**Kept outside this phase:** Gemini model ids, prices and limits; Reddit, YouTube and GitHub retrieval; broad Dark Swarm changes; Fable visual work; Handy's UI.

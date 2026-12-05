@@ -576,3 +576,38 @@ public class GroqModePromptTests
             Assert.DoesNotContain("C:\\", ModePrompts.For(m.Mode));
     }
 }
+
+public class ExtensionContractTests
+{
+    [Fact]
+    public void Vocabulary_comes_from_the_glossary_and_hints_are_capped_and_distinct()
+    {
+        var g = new Glossary([new(GlossaryKind.Repo, "alpha", ["al"]), new(GlossaryKind.Tool, "Alpha", []), new(GlossaryKind.Tool, "beta", [])]);
+        var terms = new GlossaryVocabularyProvider(new FixedGlossary(g)).Terms();
+        Assert.Equal(3, terms.Count);
+        Assert.Equal(["alpha", "beta"], GlossaryVocabularyProvider.ToHints(terms));
+        Assert.Single(GlossaryVocabularyProvider.ToHints(terms, 1));
+    }
+
+    sealed class FixedGlossary(Glossary g) : IGlossarySource { public Glossary Current => g; }
+
+    [Fact]
+    public void Pass_through_vad_marks_the_whole_recording_as_speech_and_empty_audio_as_none()
+    {
+        var vad = new PassThroughVad();
+        Assert.Equal(new SpeechSpan(0, 1000), Assert.Single(vad.Detect(new short[16000], 16000)));
+        Assert.Empty(vad.Detect(Array.Empty<short>(), 16000));
+    }
+
+    [Theory]
+    [InlineData(InsertionOutcome.Confirmed, false)]
+    [InlineData(InsertionOutcome.Unconfirmed, true)]
+    [InlineData(InsertionOutcome.Held, true)]
+    [InlineData(InsertionOutcome.Failed, true)]
+    public void Transactions_flag_recovery_unless_insertion_was_confirmed(InsertionOutcome outcome, bool recover)
+    {
+        var tx = new InsertionTransaction(Guid.NewGuid(), new TargetInfo(), "text", InsertionStrategy.ClipboardPaste, outcome, ReasonCode.None, "text");
+        Assert.Equal(recover, tx.NeedsRecovery);
+        Assert.Equal("hi", TranscriptionResult.FromText("hi").Text);
+    }
+}

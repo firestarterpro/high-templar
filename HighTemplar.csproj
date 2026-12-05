@@ -10,6 +10,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="src/**;tests/**;.claude/**;Recycle Bin/**" />
+    <None Remove="src/**;tests/**;.claude/**;Recycle Bin/**" />
+    <EmbeddedResource Remove="src/**;tests/**;.claude/**;Recycle Bin/**" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Assets/templar.ico;Assets/start.wav;Assets/stop.wav" />
   </ItemGroup>
   <ItemGroup>

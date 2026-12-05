@@ -3,14 +3,37 @@ using HighTemplar.Engine;
 
 namespace HighTemplar.ViewModels;
 
+/// <summary>Source of insertion attempts made this session, including refused and held ones. Adapter over IInsertionTransactionLog.</summary>
+public interface IRecoveryTransactions
+{
+    IReadOnlyList<InsertionTransaction> Recent(int count);
+    /// <summary>Puts text on the clipboard without any key input.</summary>
+    Task<string> CopyTextAsync(string text);
+}
+
+public sealed record RecoveryTransaction(Guid TakeId, InsertionOutcome Outcome, string Explanation, string Preview, string Text);
+
+public sealed class RecoveryTransactionsAdapter(IInsertionTransactionLog log, IInsertionService insertion) : IRecoveryTransactions
+{
+    public IReadOnlyList<InsertionTransaction> Recent(int count) => log.Recent(count);
+    public async Task<string> CopyTextAsync(string text)
+    {
+        var r = await insertion.CopyAsync(text, default);
+        return r.Outcome == InsertionOutcome.CopiedOnly ? "Copied" : "The clipboard was busy; try again.";
+    }
+}
+
 public sealed record RecoveryItem(Guid Id, DateTimeOffset Captured, DictationMode Mode, InsertionOutcome Outcome, string Explanation);
 
 /// <summary>
 /// Transcript recovery screen: lists recent takes whose insertion is not confirmed, so text is never lost just because a paste could
 /// not be proven. Unconfirmed is listed too: a paste cannot prove the target consumed the text, and the owner decides.
 /// </summary>
-public sealed class RecoveryViewModel(ITakeActions takes) : ObservableBase
+public sealed class RecoveryViewModel(ITakeActions takes, IRecoveryTransactions? transactions = null) : ObservableBase
 {
+    /// <summary>This session's attempts that need attention, newest first. Text is kept in memory only; it is never persisted or logged.</summary>
+    public ObservableCollection<RecoveryTransaction> Attempts { get; } = [];
+
     public ObservableCollection<RecoveryItem> Items { get; } = [];
     string message = "";
     public string Message { get => message; private set => Set(ref message, value); }
@@ -34,7 +57,19 @@ public sealed class RecoveryViewModel(ITakeActions takes) : ObservableBase
         Items.Clear();
         foreach (var t in await takes.ListAsync())
             if (NeedsRecovery(t.LastInsertion)) Items.Add(new(t.Id, t.Captured, t.Mode, t.LastInsertion, Explain(t.LastInsertion)));
-        Message = Items.Count == 0 ? "Nothing to recover: your recent takes were inserted." : $"{Items.Count} take(s) can be recovered.";
+        Attempts.Clear();
+        if (transactions is not null)
+            foreach (var t in transactions.Recent(10).Where(t => t.NeedsRecovery))
+                Attempts.Add(new(t.TakeId, t.Outcome, $"{Explain(t.Outcome)} ({t.Reason})",
+                    t.RecoveryText.Length > 80 ? t.RecoveryText[..80] + "..." : t.RecoveryText, t.RecoveryText));
+        int n = Items.Count + Attempts.Count;
+        Message = n == 0 ? "Nothing to recover: your recent takes were inserted." : $"{Items.Count} take(s) and {Attempts.Count} attempt(s) can be recovered.";
+    }
+
+    public async Task CopyAttemptAsync(int index)
+    {
+        if (transactions is null || index < 0 || index >= Attempts.Count) return;
+        Message = await transactions.CopyTextAsync(Attempts[index].Text);
     }
 
     public async Task CopyAsync(Guid id, bool raw = false) => Message = await takes.CopyAsync(id, raw);

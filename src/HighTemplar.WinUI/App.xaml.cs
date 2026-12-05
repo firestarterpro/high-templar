@@ -59,7 +59,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         services.AddSingleton(sp => new SettingsViewModel(sp.GetRequiredService<ISettingsEditor>(), k => KeyNames.TryParse(k, out _)));
         services.AddSingleton<IDiagnosticsSource>(sp => new DiagnosticsSourceAdapter(sp.GetRequiredService<DiagnosticsReader>()));
         services.AddSingleton<DiagnosticsViewModel>();
-        services.AddSingleton<RecoveryViewModel>();
+        services.AddSingleton<IRecoveryTransactions>(sp => new RecoveryTransactionsAdapter(sp.GetRequiredService<IInsertionTransactionLog>(), sp.GetRequiredService<IInsertionService>()));
+        services.AddSingleton(sp => new RecoveryViewModel(sp.GetRequiredService<ITakeActions>(), sp.GetRequiredService<IRecoveryTransactions>()));
         services.AddSingleton<TrayViewModel>();
         Services = services.BuildServiceProvider();
 

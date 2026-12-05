@@ -37,3 +37,6 @@ Date: 2026-12-05. Branch `feature/winui3-2-0` (draft PR 5). Follows `2026-12-05-
 - Tests: 282 main, 22 Windows, all passing.
 - Waiting on the other thread: `ITranscriptHistoryStore` and `InsertionTransaction` emission. Wire recovery beyond three takes into `RecoveryViewModel` once pushed.
 - Owner check additions: Settings shortcut change takes effect immediately; a take in Windows Terminal pastes with Ctrl+Shift+V; Diagnostics shows the last take.
+
+## Addendum 2: recovery wired to the transaction log
+`RecoveryViewModel` now also lists this session's `InsertionTransaction`s that need recovery (held, refused, unconfirmed, failed), with a copy action that goes through `IInsertionService.CopyAsync` (no key input). Text stays in memory only. Persisted takes are still limited to the last three by `RecentTranscripts.Capacity`; widening that window is an Engine decision for the other thread (the history store now supports retention). Tests: 315 main, 22 Windows.

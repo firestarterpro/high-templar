@@ -3,13 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Recover a take">
   <Grid Padding="24" RowSpacing="12">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <TextBlock x:Name="MessageText" Style="{StaticResource SubtitleTextBlockStyle}"/>
     <ListView x:Name="ItemsList" Grid.Row="1" SelectionMode="Single"/>
-    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+    <ListView x:Name="AttemptsList" Grid.Row="2" SelectionMode="Single"/>
+    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
       <Button Content="Copy" Click="OnCopy"/>
       <Button Content="Copy raw" Click="OnCopyRaw"/>
       <Button Content="Insert again" Click="OnInsert"/>
+      <Button Content="Copy attempt text" Click="OnCopyAttempt"/>
       <Button Content="Refresh" Click="OnRefresh"/>
     </StackPanel>
   </Grid>

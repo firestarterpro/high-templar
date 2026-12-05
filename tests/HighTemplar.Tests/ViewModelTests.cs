@@ -320,3 +320,35 @@ public class DiagnosticsAndShortcutTests
         Assert.Equal(1, saved);
     }
 }
+
+public class RecoveryAttemptTests
+{
+    sealed class Src : IRecoveryTransactions
+    {
+        public string? Copied;
+        public IReadOnlyList<InsertionTransaction> Recent(int c) =>
+        [
+            new(Guid.NewGuid(), new TargetInfo(), "kept text", InsertionStrategy.CopyOnly, InsertionOutcome.Held, ReasonCode.TargetWindowChanged, "kept text"),
+            new(Guid.NewGuid(), new TargetInfo(), "fine", InsertionStrategy.UiaValue, InsertionOutcome.Confirmed, ReasonCode.None, "fine"),
+        ];
+        public Task<string> CopyTextAsync(string t) { Copied = t; return Task.FromResult("Copied"); }
+    }
+    sealed class NoTakes : ITakeActions
+    {
+        public Task<IReadOnlyList<TranscriptSummary>> ListAsync() => Task.FromResult<IReadOnlyList<TranscriptSummary>>([]);
+        public Task<string> CopyAsync(Guid id, bool raw) => Task.FromResult("");
+        public Task<string> InsertAsync(Guid id, bool raw) => Task.FromResult("");
+    }
+
+    [Fact]
+    public async Task Held_attempts_are_listed_and_their_text_can_be_copied_without_keys()
+    {
+        var src = new Src(); var vm = new RecoveryViewModel(new NoTakes(), src);
+        await vm.RefreshAsync();
+        var a = Assert.Single(vm.Attempts);
+        Assert.Equal(InsertionOutcome.Held, a.Outcome);
+        Assert.Contains("1 attempt", vm.Message);
+        await vm.CopyAttemptAsync(0);
+        Assert.Equal("kept text", src.Copied);
+    }
+}

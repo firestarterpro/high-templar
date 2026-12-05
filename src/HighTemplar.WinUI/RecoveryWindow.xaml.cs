@@ -13,6 +13,7 @@ public sealed partial class RecoveryWindow : Window
         vm = viewModel;
         InitializeComponent();
         vm.PropertyChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
+        vm.Attempts.CollectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
         vm.Items.CollectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
     }
 
@@ -22,7 +23,10 @@ public sealed partial class RecoveryWindow : Window
     {
         MessageText.Text = vm.Message;
         ItemsList.ItemsSource = vm.Items.Select(i => $"{i.Captured.LocalDateTime:t}  {i.Mode}  {i.Explanation}").ToList();
+        AttemptsList.ItemsSource = vm.Attempts.Select(a => $"{a.Explanation}: {a.Preview}").ToList();
     }
+
+    async void OnCopyAttempt(object s, RoutedEventArgs e) { if (AttemptsList.SelectedIndex >= 0) await vm.CopyAttemptAsync(AttemptsList.SelectedIndex); }
 
     Guid? Selected() => ItemsList.SelectedIndex is >= 0 and var i && i < vm.Items.Count ? vm.Items[i].Id : null;
     async void OnCopy(object s, RoutedEventArgs e) { if (Selected() is { } id) await vm.CopyAsync(id); }

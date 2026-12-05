@@ -25,7 +25,7 @@ public sealed class RecentTranscripts(ITranscriptStore store)
     {
         var list = await ListAsync(ct);
         return list.Select((t, i) => new TranscriptSummary(t.Id, t.Captured, t.Mode, t.Transform,
-            t.LastInsertion?.Outcome ?? InsertionOutcome.NotAttempted, i + 1)).ToList();
+            t.LastInsertion?.Outcome ?? InsertionOutcome.NotAttempted, i + 1, t.IsProtected())).ToList();
     }
 
     /// <summary>Slot 1 is the newest. Out-of-range slots select nothing.</summary>

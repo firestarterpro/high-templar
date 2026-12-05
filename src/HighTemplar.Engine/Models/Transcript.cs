@@ -44,4 +44,4 @@ public sealed record Transcript
 }
 
 public sealed record TranscriptSummary(Guid Id, DateTimeOffset Captured, DictationMode Mode, TransformOutcome Transform,
-    InsertionOutcome LastInsertion, int Slot);
+    InsertionOutcome LastInsertion, int Slot, bool IsProtected = false);

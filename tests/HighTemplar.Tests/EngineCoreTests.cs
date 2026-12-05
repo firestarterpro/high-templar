@@ -297,3 +297,14 @@ public class RetryTests
             new RetryPolicy(new FakeClock()).ExecuteAsync<string>(_ => Task.FromResult("x"), cts.Token));
     }
 }
+
+public class PaymentRequiredTests
+{
+    [Fact]
+    public void Http_402_is_never_retried_and_429_is_retryable()
+    {
+        Assert.False(ProviderErrors.FromHttpStatus(402).Transient);
+        Assert.Equal(ReasonCode.ProviderRateLimited, ProviderErrors.FromHttpStatus(402).Reason);
+        Assert.True(ProviderErrors.FromHttpStatus(429).Transient);
+    }
+}

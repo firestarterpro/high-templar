@@ -22,6 +22,7 @@ public static class ProviderErrors
     public static ProviderException FromHttpStatus(int status, TimeSpan? retryAfter = null) => status switch
     {
         401 or 403 => new(ReasonCode.ProviderAuth, "Provider rejected the API key or model access.", false),
+        402 => new(ReasonCode.ProviderRateLimited, "Provider balance or quota is exhausted (HTTP 402); not retried.", false),
         429 => new(ReasonCode.ProviderRateLimited, "Provider rate limit reached.", true, retryAfter),
         408 or 504 => new(ReasonCode.ProviderTimeout, $"Provider timed out (HTTP {status}).", true),
         >= 500 => new(ReasonCode.ProviderUnavailable, $"Provider is unavailable (HTTP {status}).", true),

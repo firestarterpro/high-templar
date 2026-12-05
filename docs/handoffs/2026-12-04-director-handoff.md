@@ -155,3 +155,6 @@ Phase 5 completion (2026-12-05): palette, settings with editable caps, hold-to-t
 
 ## Companion engine layer 2026-12-05 (context, research, Storm Lens, pipe spike)
 Done engine-side and pushed; see `2026-12-05-context-research-layer-handoff.md` for the map, owner-only checks and wiring still to do. Stops before the Gemini adapter. Fable not started.
+
+## Route from the stopping point (owner, 2026-12-05)
+Consolidated evidence report (`2026-12-05-consolidated-evidence-report.md`), then the owner's physical checks, then Gemini as an independent verifier of the finished contract and build (not another redesign), then reconcile its findings, then functional freeze, then the owner's authorization for Fable, then Fable beautifies the working product, then final acceptance, then merge PR 5 to `main`.

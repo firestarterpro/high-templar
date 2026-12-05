@@ -147,3 +147,5 @@ Direction: borrow proven subsystem ideas from Handy (local speech mechanics), do
 **Companion phase (experiments, not unconditional dependencies):** Parakeet V3 provider spike, Silero VAD, local recoverable history, Storage Index vocabulary, provider-selection controls, selected-chunk voice editing, Logi mappings, and one bounded hardware comparison against offline Whisper (warm-start and final latency, project-name accuracy, CPU and memory, short versus long, vocabulary behavior).
 
 **Kept outside this phase:** Gemini model ids, prices and limits; Reddit, YouTube and GitHub retrieval; broad Dark Swarm changes; Fable visual work; Handy's UI.
+
+Phase 5 status (2026-12-05): first slice pushed, see `2026-12-05-phase5-winui-handoff.md`. View models and the Windows composition are tested; the WinUI project is written but uncompiled (needs a Windows build). Next in the sequence: finish Phase 5 gaps (palette window, settings page with cap editing, hold-to-talk, tray), then the generic context, research and PowerMode interfaces, Storage Index integration and the Logi endpoint.

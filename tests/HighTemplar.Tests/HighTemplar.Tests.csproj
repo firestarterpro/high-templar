@@ -15,5 +15,6 @@
     <ProjectReference Include="..\..\src\HighTemplar.Engine\HighTemplar.Engine.csproj" />
     <ProjectReference Include="..\..\src\HighTemplar.Application\HighTemplar.Application.csproj" />
     <ProjectReference Include="..\..\src\HighTemplar.Persistence\HighTemplar.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\HighTemplar.ViewModels\HighTemplar.ViewModels.csproj" />
   </ItemGroup>
 </Project>

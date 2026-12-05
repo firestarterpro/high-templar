@@ -1,0 +1,121 @@
+using HighTemplar.Application;
+using HighTemplar.Engine;
+using HighTemplar.ViewModels;
+using Xunit;
+
+namespace HighTemplar.Tests;
+
+public class ViewModelTests
+{
+    sealed class FakeDictation : IDictationControl
+    {
+        public DictationState State { get; set; } = DictationState.Idle;
+        public DictationMode Current = DictationMode.Clean;
+        public int Toggles, Cancels;
+        public IReadOnlyList<ModeInfo> ListModes() =>
+        [
+            new(DictationMode.Raw, "Raw", ModeTier.Core, 1, [], false, Current == DictationMode.Raw),
+            new(DictationMode.Clean, "Clean", ModeTier.Core, 2, [], false, Current == DictationMode.Clean),
+            new(DictationMode.CodexAgent, "Codex / Agent", ModeTier.Core, 3, [], true, Current == DictationMode.CodexAgent),
+        ];
+        public void SelectMode(DictationMode mode) => Current = mode;
+        public Task ToggleAsync() { Toggles++; State = State == DictationState.Idle ? DictationState.Listening : DictationState.Idle; return Task.CompletedTask; }
+        public Task CancelAsync() { Cancels++; State = DictationState.Idle; return Task.CompletedTask; }
+    }
+
+    sealed class FakeTakes : ITakeActions
+    {
+        public List<string> Calls = [];
+        public Task<IReadOnlyList<TranscriptSummary>> ListAsync() => Task.FromResult<IReadOnlyList<TranscriptSummary>>(
+            [new(Guid.NewGuid(), DateTimeOffset.UtcNow, DictationMode.Clean, TransformOutcome.Succeeded, InsertionOutcome.Confirmed, 1)]);
+        public Task<string> CopyAsync(Guid id, bool raw) { Calls.Add("copy" + (raw ? "-raw" : "")); return Task.FromResult("Copied"); }
+        public Task<string> InsertAsync(Guid id, bool raw) { Calls.Add("insert"); return Task.FromResult("Insertion unconfirmed"); }
+    }
+
+    sealed class Settings : ISettingsSource { public DictationSettings Current { get; set; } = new(); }
+
+    sealed class Meter(UsageSnapshot s) : IUsageMeter
+    {
+        public void RecordSpeech(int r, double a, bool l) { }
+        public void RecordText(int r, long i, long o, bool l) { }
+        public UsageSnapshot Snapshot(UsageCaps caps) => s;
+    }
+
+    static CommandCenterViewModel Make(out FakeDictation d, out FakeTakes t, UsageSnapshot? snap = null)
+    {
+        d = new(); t = new();
+        return new(d, t, new Meter(snap ?? new(default, 0, 0, 0, 0, 0, 0, 0, 0, false, false)), new Settings());
+    }
+
+    [Fact]
+    public async Task Refresh_loads_modes_takes_and_the_current_mode()
+    {
+        var vm = Make(out _, out _);
+        await vm.RefreshAsync();
+        Assert.Equal(3, vm.Modes.Count);
+        Assert.Single(vm.Takes);
+        Assert.Equal(DictationMode.Clean, vm.CurrentMode!.Mode);
+    }
+
+    [Fact]
+    public async Task Selecting_a_mode_updates_the_current_mode_and_status()
+    {
+        var vm = Make(out var d, out _);
+        await vm.SelectModeAsync(DictationMode.CodexAgent);
+        Assert.Equal(DictationMode.CodexAgent, d.Current);
+        Assert.Equal("Mode: Codex / Agent", vm.Status);
+    }
+
+    [Fact]
+    public async Task Toggle_drives_the_hud_state_and_label()
+    {
+        var vm = Make(out var d, out _);
+        var changed = new List<string>();
+        vm.Hud.PropertyChanged += (_, e) => changed.Add(e.PropertyName!);
+        await vm.ToggleAsync();
+        Assert.Equal(1, d.Toggles);
+        Assert.True(vm.Hud.IsVisible);
+        Assert.Equal("Listening", vm.Hud.Label);
+        Assert.Contains("Label", changed);
+        await vm.CancelAsync();
+        Assert.False(vm.Hud.IsVisible);
+        Assert.Equal("Cancelled", vm.Status);
+    }
+
+    [Fact]
+    public async Task Take_actions_report_their_outcome_in_the_status()
+    {
+        var vm = Make(out _, out var t);
+        await vm.CopyTakeAsync(Guid.NewGuid(), raw: true);
+        Assert.Equal("Copied", vm.Status);
+        await vm.InsertTakeAsync(Guid.NewGuid());
+        Assert.Equal("Insertion unconfirmed", vm.Status);
+        Assert.Equal(["copy-raw", "insert"], t.Calls);
+    }
+
+    [Fact]
+    public async Task Usage_meter_shows_percentages_and_the_cap_message()
+    {
+        var snap = new UsageSnapshot(default, 5, 100, 20, 50000, 0, 0.5, 0.25, 0.2, false, false);
+        var vm = Make(out _, out _, snap);
+        await vm.RefreshAsync();
+        Assert.Equal(50, vm.Usage.AudioPercent);
+        Assert.Equal(25, vm.Usage.TextTokenPercent);
+        Assert.Equal("Within today's caps", vm.Usage.Summary);
+
+        var capped = Make(out _, out _, snap with { AtCap = true, Warn = true });
+        await capped.RefreshAsync();
+        Assert.Contains("cap reached", capped.Usage.Summary);
+    }
+
+    [Fact]
+    public void Palette_filters_modes_and_actions_and_lists_everything_for_an_empty_query()
+    {
+        var p = new PaletteViewModel(new FakeDictation());
+        Assert.Equal(7, p.Search("").Count);
+        var codex = Assert.Single(p.Search("codex"));
+        Assert.Equal(DictationMode.CodexAgent, codex.Mode);
+        Assert.Equal(2, p.Search("last take").Count);
+        Assert.Empty(p.Search("zzzz"));
+    }
+}

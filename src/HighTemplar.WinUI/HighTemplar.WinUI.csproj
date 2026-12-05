@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- NOT in HighTemplar.sln on purpose: XamlCompiler.exe is a Windows tool, so this project cannot build in the Linux cloud container.
+       Build it on Windows: dotnet build src/HighTemplar.WinUI -c Release -r win-x64. Unverified until then. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>HighTemplar</AssemblyName>
+    <RootNamespace>HighTemplar.WinUI</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />
+    <ProjectReference Include="..\HighTemplar.Application\HighTemplar.Application.csproj" />
+    <ProjectReference Include="..\HighTemplar.Persistence\HighTemplar.Persistence.csproj" />
+    <ProjectReference Include="..\HighTemplar.ViewModels\HighTemplar.ViewModels.csproj" />
+    <ProjectReference Include="..\HighTemplar.Windows\HighTemplar.Windows.csproj" />
+    <ProjectReference Include="..\HighTemplar.Windows.Uia\HighTemplar.Windows.Uia.csproj" />
+  </ItemGroup>
+</Project>

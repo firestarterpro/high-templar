@@ -1,0 +1,36 @@
+<Window x:Class="HighTemplar.WinUI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="High Templar: Psionic Storm">
+  <Grid Padding="24" RowSpacing="16" ColumnSpacing="24">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+    <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
+      <Button x:Name="ToggleButton" Content="Start / stop dictation" Click="OnToggle"/>
+      <Button Content="Cancel" Click="OnCancel"/>
+      <TextBlock x:Name="StatusText" VerticalAlignment="Center"/>
+    </StackPanel>
+
+    <StackPanel Grid.Row="1" Spacing="8">
+      <TextBlock Text="Modes" Style="{StaticResource SubtitleTextBlockStyle}"/>
+      <ListView x:Name="ModesList" SelectionMode="Single" SelectionChanged="OnModeSelected" DisplayMemberPath="Name"/>
+    </StackPanel>
+
+    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="8">
+      <TextBlock Text="Last three takes" Style="{StaticResource SubtitleTextBlockStyle}"/>
+      <ListView x:Name="TakesList" SelectionMode="Single"/>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Copy" Click="OnCopy"/>
+        <Button Content="Copy raw" Click="OnCopyRaw"/>
+        <Button Content="Insert again" Click="OnInsert"/>
+      </StackPanel>
+    </StackPanel>
+
+    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="4">
+      <TextBlock x:Name="UsageSummary"/>
+      <ProgressBar x:Name="AudioBar" Maximum="100"/>
+      <ProgressBar x:Name="TokenBar" Maximum="100"/>
+    </StackPanel>
+  </Grid>
+</Window>

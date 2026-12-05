@@ -1,3 +1,6 @@
+using HighTemplar.Application;
+using HighTemplar.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using HighTemplar.Windows;
 using Xunit;
 
@@ -60,5 +63,32 @@ public class UiaWiringTests
         Assert.False(unknown is { Known: true, SupportsValueWrite: true });
         Assert.True(new UiaEvidence(true, true, false, "Edit") is { Known: true, IsPassword: true });
         Assert.NotNull(new FakeUia(unknown).ReadFocused());
+    }
+}
+
+public class WindowsCompositionTests
+{
+    sealed class Plain : IBlobProtector
+    {
+        public byte[] Protect(byte[] data) => data;
+        public byte[] Unprotect(byte[] data) => data;
+    }
+
+    [Fact]
+    public void The_full_container_resolves_with_the_real_windows_services_and_the_view_models()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ht-win-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddHighTemplarPersistence(root, new Plain());
+            services.AddHighTemplarApplication(Path.Combine(root, "Offline"));
+            services.AddHighTemplarWindows();
+            using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+            Assert.IsType<WaveInAudioSource>(sp.GetService(typeof(HighTemplar.Engine.IAudioSource)));
+            Assert.IsType<WinInsertionService>(sp.GetService(typeof(HighTemplar.Engine.IInsertionService)));
+            Assert.NotNull(sp.GetService(typeof(HighTemplar.Application.DictationService)));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
     }
 }

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />
+    <ProjectReference Include="..\HighTemplar.Application\HighTemplar.Application.csproj" />
+  </ItemGroup>
+</Project>

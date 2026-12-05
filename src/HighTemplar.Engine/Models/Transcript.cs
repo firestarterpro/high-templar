@@ -31,6 +31,14 @@ public sealed record Transcript
     /// </summary>
     public bool ProtectedDestination { get; init; }
 
+    /// <summary>
+    /// The one definition of "this take belongs to a protected destination": the sticky <see cref="ProtectedDestination"/> flag, or (for
+    /// transcripts stored before that flag existed) a recorded insertion that was refused for a protected field. Every consumer asks this, so
+    /// no path can disagree about whether the words may be shown, typed elsewhere or sent to a rewrite provider. A method, not a property, so it
+    /// is never written to storage.
+    /// </summary>
+    public bool IsProtected() => ProtectedDestination || LastInsertion?.Reason == ReasonCode.TargetProtectedField;
+
     /// <summary>Best text to hand to a control surface: transformed when it exists, else raw.</summary>
     public string BestText => TransformedText is { Length: > 0 } t ? t : RawText;
 }

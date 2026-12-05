@@ -27,6 +27,10 @@ public sealed class DictationCoordinator
         public volatile bool Draining;
         public ReasonCode EndReason;
         public Guid? LogiCommandId;
+        /// <summary>0 while arming, 1 once the microphone is open and the session listens, 2 once a stuck start was abandoned (see <see cref="ArmingStopBudget"/>).</summary>
+        public int Phase;
+        /// <summary>Set once by whoever ends a session that never listened, so a late finisher of the abandoned start can never end it (or touch the state machine) a second time.</summary>
+        public int Ended;
         /// <summary>
         /// Completes exactly once, after the session has ended and <see cref="SessionEnded"/> was raised: from <c>RunAsync</c> for a session that
         /// listened, or from <c>Abort</c> for one that never got past arming. Stop and cancel wait on this, never on a placeholder.
@@ -52,7 +56,8 @@ public sealed class DictationCoordinator
     Guid? currentTake;
 
     /// <summary>
-    /// The take being processed right now (transcribing, rewriting or inserting), or null between takes. Control surfaces use it to
+    /// The take being processed right now (transcribing, rewriting or inserting), or null between takes: it is set when a segment starts
+    /// processing and cleared as soon as that take finishes, before <see cref="TakeCompleted"/> is raised. Control surfaces use it to
     /// tell "this text is the one being worked on" from "this is some older take".
     /// </summary>
     public Guid? CurrentTakeId { get { lock (gate) return currentTake; } }
@@ -75,6 +80,11 @@ public sealed class DictationCoordinator
     }
 
     public DictationStateMachine Machine { get; }
+    /// <summary>
+    /// How long stop or cancel waits for a session that is still arming (opening the target and the microphone). A driver that ignores
+    /// cancellation must not hang every caller: after this the session ends as cancelled, and the late-finishing open releases its capture.
+    /// </summary>
+    public TimeSpan ArmingStopBudget { get; init; } = TimeSpan.FromSeconds(5);
     /// <summary>Optional in-memory record of each insertion attempt, so a missed insertion never means a lost transcript.</summary>
     public IInsertionTransactionLog? TransactionLog { get; init; }
     public bool IsActive { get { lock (gate) return session is not null; } }
@@ -129,9 +139,11 @@ public sealed class DictationCoordinator
             catch (AudioException e) { return Abort(s, e.Reason, e.Message, DictationState.Failed); }
             catch (Exception e) { return Abort(s, ReasonCode.AudioDeviceUnavailable, e.Message, DictationState.Failed); }
 
-            if (arm.IsCancellationRequested)
+            // Listening is entered only by the start that still owns the session: not after a stop or cancel, and not after a stop gave up
+            // waiting for this open (ArmingStopBudget) and already ended the session. A late open then lands here and only releases its capture.
+            if (arm.IsCancellationRequested || Interlocked.CompareExchange(ref s.Phase, 1, 0) != 0)
             {
-                // The open finished at the same moment as the stop or cancel: release the microphone, never enter Listening.
+                // The open finished at the same moment as the stop or cancel, or long after it: release the microphone, never enter Listening.
                 try { await s.Capture.DisposeAsync(); } catch (Exception) { }
                 s.Capture = null!;
                 return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle);
@@ -155,11 +167,13 @@ public sealed class DictationCoordinator
     /// </summary>
     Result<Guid> Abort(Session s, ReasonCode reason, string message, DictationState state)
     {
+        // Exactly once per session. A start whose stop already gave up on it ends here a second time when its slow open finally returns;
+        // by then a new session may be running, so it must not move the state machine or release the new session.
+        if (Interlocked.Exchange(ref s.Ended, 1) != 0) return Result<Guid>.Fail(reason, message);
         Machine.TryTransition(state, reason);
         lock (gate) { if (ReferenceEquals(session, s)) session = null; }
         Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = reason, LogiCommandId = s.LogiCommandId });
         var result = new SessionResult(s.Id, s.Style, reason, []);
-        if (s.Done.Task.IsCompleted) return Result<Guid>.Fail(reason, message);
         Raise(SessionEnded, result);
         s.Done.TrySetResult(result);
         return Result<Guid>.Fail(reason, message);
@@ -172,6 +186,24 @@ public sealed class DictationCoordinator
         lock (gate) s = session;
         if (s is null) return null;
         s.Stop.Cancel();
+        return await EndedAsync(s);
+    }
+
+    /// <summary>
+    /// Waits for the session to end. While it is still arming the wait is bounded by <see cref="ArmingStopBudget"/>: past that the stuck start is
+    /// abandoned and the session completes as cancelled (a capture that opens later is disposed by the start, never listened to). Once
+    /// listening, ending means finishing the take in hand, which is waited for as long as it takes.
+    /// </summary>
+    async Task<SessionResult> EndedAsync(Session s)
+    {
+        if (!s.Done.Task.IsCompleted && Volatile.Read(ref s.Phase) == 0)
+        {
+            using var budget = new CancellationTokenSource();
+            var first = await Task.WhenAny(s.Done.Task, Task.Delay(ArmingStopBudget, budget.Token));
+            budget.Cancel();
+            if (first != s.Done.Task && Interlocked.CompareExchange(ref s.Phase, 2, 0) == 0)
+                Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle);
+        }
         return await s.Done.Task;
     }
 
@@ -183,7 +215,7 @@ public sealed class DictationCoordinator
         if (s is null) return null;
         s.EndReason = ReasonCode.Cancelled;
         s.Cancel.Cancel();
-        return await s.Done.Task;
+        return await EndedAsync(s);
     }
 
     async Task<SessionResult> RunAsync(Session s)
@@ -281,6 +313,7 @@ public sealed class DictationCoordinator
             if (s.Cancel.IsCancellationRequested) continue; // discard queued audio
             var take = await ProcessSegmentAsync(s, segment);
             s.Takes.Add(take);
+            SetCurrentTake(null); // the take is finished: "current" means in progress, so the Listening and Idle transitions after it carry no take id
             Raise(TakeCompleted, take);
             if (!s.Draining && !s.Cancel.IsCancellationRequested) Machine.TryTransition(DictationState.Listening);
         }
@@ -377,12 +410,15 @@ public sealed class DictationCoordinator
 
             // 3. Durable before any rewrite or insertion.
             var mode = routed?.Mode ?? modes.Resolve(raw, s.Target.AppLabel, cfg);
+            // Where is the owner now? The destination captured at session start can be stale by the time a later take of a hands-free (or
+            // silence-stopped) session is spoken, so protection is decided per take, before the first save and before any rewrite.
+            bool protectedNow = await IsProtectedNowAsync(s, ct);
             var transcript = new Transcript
             {
                 Id = Guid.NewGuid(), TakeId = takeId, Captured = clock.UtcNow, RawText = raw, Mode = mode,
                 Provider = sttProvider, TargetApp = s.Target.AppLabel, HeardText = routed is null ? null : heard,
                 // Sticky from the first save: the take is masked everywhere before any insertion result exists.
-                ProtectedDestination = s.Target.IsProtectedField
+                ProtectedDestination = protectedNow
             };
             try { await store.SaveAsync(transcript, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -395,7 +431,7 @@ public sealed class DictationCoordinator
             // 4. Optional rewrite. A failure keeps the raw transcript untouched.
             Machine.Transition(DictationState.Transforming);
             // Words dictated into a password or protected field are never sent to a rewrite provider (the audio itself already had to be transcribed).
-            var rewrite = s.Target.IsProtectedField
+            var rewrite = protectedNow
                 ? new ModeOutcome(TransformOutcome.Skipped, null, ReasonCode.None, 0, ProviderId.None, ModeCatalog.Get(mode).Mode, ContextPack.Empty)
                 : await pipeline.RunAsync(new ModeRequest(raw, mode, s.Target, cfg, s.Id, takeId), ct);
             retries += rewrite.Retries;
@@ -413,7 +449,7 @@ public sealed class DictationCoordinator
                     return await Hold(s, transcript, ReasonCode.HeldForReview, ct, Finish);
                 case InsertPreference.InsertTransformed when transformFailed:
                     return await Hold(s, transcript, ReasonCode.TransformFailed, ct, Finish);
-                case InsertPreference.CopyOnly when s.Target.IsProtectedField:
+                case InsertPreference.CopyOnly when protectedNow:
                 {
                     // Copy-only must not put a password-field dictation on the clipboard either: the planner refuses protected fields under every policy.
                     Machine.Transition(DictationState.Inserting);
@@ -439,10 +475,11 @@ public sealed class DictationCoordinator
             try { observed = await targets.ObserveAsync(s.Target, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception) { observed = s.Target with { WindowExists = false }; }
-            var check = TargetEvaluator.Evaluate(s.Target, observed);
+            // A take that was protected when it was spoken stays refused even if focus has since moved to an ordinary field.
+            var check = protectedNow ? ReasonCode.TargetProtectedField : TargetEvaluator.Evaluate(s.Target, observed);
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.TargetCheck, SessionId = s.Id, TakeId = takeId, Reason = check, TargetClass = observed.Class });
             bool degradable = TargetEvaluator.IsDegradable(check); // service falls back to copy-only
-            bool protectedTarget = check == ReasonCode.TargetProtectedField || observed.IsProtectedField || s.Target.IsProtectedField;
+            bool protectedTarget = protectedNow || check == ReasonCode.TargetProtectedField || observed.IsProtectedField || s.Target.IsProtectedField;
             if (protectedTarget && !transcript.ProtectedDestination) transcript = transcript with { ProtectedDestination = true };
             if (check != ReasonCode.None && !degradable)
             {
@@ -480,6 +517,19 @@ public sealed class DictationCoordinator
             // Anything unexpected ends this take as failed. The session keeps listening, and a transcript stored before the failure stays recoverable.
             return Finish(TakeOutcome.Failed, ReasonCode.InternalError);
         }
+    }
+
+    /// <summary>
+    /// Whether the words of the take being processed belong to a protected destination, judged from where the owner is now: the captured
+    /// destination, or a fresh observation of the foreground. Fails closed: an observation that throws counts as protected, because a failed
+    /// check cannot show that the field is not a password field. One extra observation per take; a destination already known protected skips it.
+    /// </summary>
+    async Task<bool> IsProtectedNowAsync(Session s, CancellationToken ct)
+    {
+        if (s.Target.IsProtectedField) return true;
+        try { return TargetEvaluator.Evaluate(s.Target, await targets.ObserveAsync(s.Target, ct)) == ReasonCode.TargetProtectedField; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return true; }
     }
 
     /// <summary>

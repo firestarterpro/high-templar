@@ -226,10 +226,13 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 
     int IndexOf(string id) => chunks.ToList().FindIndex(c => c.Id == id);
 
+    /// <summary>Clamps to 0..max in long arithmetic, so an accepted delta near int.MaxValue or int.MinValue never wraps around the other end.</summary>
+    static int Clamp(long value, int max) => (int)Math.Clamp(value, 0L, Math.Max(0, max));
+
     public ReasonCode PageBy(int delta)
     {
         if (chunks.Count == 0) return ReasonCode.EmptyTranscript;
-        page = Math.Clamp(page + delta, 0, PageCount - 1);
+        page = Clamp((long)page + delta, PageCount - 1);
         return ReasonCode.None;
     }
 
@@ -249,7 +252,7 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
         if (active < 0) { anchor = active = 0; }
         else
         {
-            int to = Math.Clamp(active + delta, 0, chunks.Count - 1);
+            int to = Clamp((long)active + delta, chunks.Count - 1);
             if (anchor == active) anchor = to;      // single selection moves as one
             active = to;
         }
@@ -271,7 +274,7 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
     {
         if (!allowRange) return ReasonCode.UnsupportedIntent;
         if (active < 0) return ReasonCode.StaleSelection;
-        active = Math.Clamp(active + delta, 0, chunks.Count - 1); page = active / Metrics.PageSize;
+        active = Clamp((long)active + delta, chunks.Count - 1); page = active / Metrics.PageSize;
         return ReasonCode.None;
     }
 

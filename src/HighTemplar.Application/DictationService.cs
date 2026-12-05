@@ -10,7 +10,9 @@ public sealed class DictationService(DictationCoordinator coordinator, ISettings
     public DictationState State => coordinator.Machine.State;
     /// <summary>A session exists (arming, listening or processing), whatever the state machine currently shows.</summary>
     public bool IsActive => coordinator.IsActive;
-    /// <summary>The take being processed right now, or null between takes. Lets a control surface tell the take being rewritten from an older one.</summary>
+    /// <summary>The style of the running session (tap, hold or hands-free), or null when none is running.</summary>
+    public RecordingStyle? ActiveStyle => coordinator.ActiveStyle;
+    /// <summary>The take being processed right now (transcribing, rewriting or inserting), or null between takes and once a take has finished. Lets a control surface tell the take being rewritten from an older one.</summary>
     public Guid? CurrentTakeId => coordinator.CurrentTakeId;
 
     /// <summary>Raised on every dictation state change, on whatever thread caused it. Views marshal to their own thread.</summary>
@@ -29,8 +31,15 @@ public sealed class DictationService(DictationCoordinator coordinator, ISettings
             await coordinator.StopAsync();
             return Result<Guid>.Success(Guid.Empty);
         }
-        return await coordinator.StartAsync(settings.Current.Style == RecordingStyle.HandsFree ? RecordingStyle.HandsFree : RecordingStyle.Tap, logiCommandId, ct);
+        return await StartAsync(logiCommandId, ct);
     }
+
+    /// <summary>
+    /// Starts a session in the configured style and never stops one: when a session is already running (including one that appeared just
+    /// after the caller looked) the answer is <see cref="ReasonCode.AlreadyRunning"/>. A surface that asked to start must not end up stopping.
+    /// </summary>
+    public Task<Result<Guid>> StartAsync(Guid? logiCommandId = null, CancellationToken ct = default) =>
+        coordinator.StartAsync(settings.Current.Style == RecordingStyle.HandsFree ? RecordingStyle.HandsFree : RecordingStyle.Tap, logiCommandId, ct);
 
     public Task<Result<Guid>> HoldStartAsync(Guid? logiCommandId = null, CancellationToken ct = default) =>
         coordinator.StartAsync(RecordingStyle.Hold, logiCommandId, ct);

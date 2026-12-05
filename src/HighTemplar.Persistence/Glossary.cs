@@ -12,7 +12,22 @@ public sealed class ProtectedGlossaryStore(ProtectedFile file) : IGlossarySource
     readonly object gate = new();
     Glossary? cached;
 
-    public Glossary Current { get { lock (gate) return cached ??= file.Read<Glossary>() ?? Glossary.Empty; } }
+    /// <summary>
+    /// Reads never throw: an unreadable or undecryptable file yields an empty glossary for this read (and is retried on the next one,
+    /// since the cause may be transient), so a damaged glossary can never stop a take from being inserted.
+    /// </summary>
+    public Glossary Current
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (cached is not null) return cached;
+                try { return cached = file.Read<Glossary>() ?? Glossary.Empty; }
+                catch (Exception) { return Glossary.Empty; }
+            }
+        }
+    }
 
     public void Save(Glossary glossary) { lock (gate) { file.Write(glossary); cached = glossary; } }
 

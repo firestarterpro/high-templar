@@ -14,6 +14,17 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton(protector ?? CreateDpapi());
         services.TryAddSingleton(sp => new ProtectedSettingsStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Settings, sp.GetRequiredService<IBlobProtector>())));
+        // The learning book is built once from the persisted preferences (the migrated AppMode, Replacement and Formatting entries included).
+        // It is a snapshot: nothing writes learned preferences back yet (Observe has no production caller; see the Pass 2 handoff).
+        services.TryAddSingleton(sp =>
+        {
+            try
+            {
+                var persisted = sp.GetRequiredService<ProtectedSettingsStore>().Persisted;
+                return new PreferenceBook(persisted.Preferences) { Learning = persisted.Learning };
+            }
+            catch (StateAccessException) { return new PreferenceBook(); } // an unreadable settings file is reported by the settings path itself
+        });
         services.TryAddSingleton<ISettingsSource>(sp => sp.GetRequiredService<ProtectedSettingsStore>());
         services.TryAddSingleton<IProviderSettings>(sp => sp.GetRequiredService<ProtectedSettingsStore>());
         services.TryAddSingleton<ISettingsWriter>(sp => sp.GetRequiredService<ProtectedSettingsStore>());

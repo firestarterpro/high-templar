@@ -16,11 +16,13 @@ public static class ServiceCollectionExtensions
     {
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton(sp => new RetryPolicy(sp.GetRequiredService<IClock>()));
-        services.TryAddSingleton<IModeResolver>(sp => new DefaultModeResolver(sp.GetService<PreferenceBook>()));
+        services.TryAddSingleton<IModeResolver>(sp => new DefaultModeResolver(sp.GetRequiredService<PreferenceBook>()));
         services.TryAddSingleton<RecentTranscripts>();
         services.TryAddSingleton<IProcessRunner, SystemProcessRunner>();
-        services.AddHttpClient<GroqTranscriptionProvider>();
-        services.AddHttpClient<GroqTransformProvider>();
+        // Both providers are held by singletons for the life of the process, so the factory's handler rotation never reaches them.
+        // A bounded pooled-connection lifetime is what makes DNS changes on api.groq.com take effect on a long-running app.
+        services.AddHttpClient<GroqTranscriptionProvider>().ConfigurePrimaryHttpMessageHandler(CreateLongLivedHandler);
+        services.AddHttpClient<GroqTransformProvider>().ConfigurePrimaryHttpMessageHandler(CreateLongLivedHandler);
         services.TryAddSingleton(sp => new OfflineWhisperProvider(offlineFolder ?? Path.Combine(AppContext.BaseDirectory, "Offline"), sp.GetRequiredService<IProcessRunner>()));
         services.TryAddSingleton<ITranscriptionProvider, RoutingTranscriptionProvider>();
         services.TryAddSingleton<ITransformProvider>(sp => sp.GetRequiredService<GroqTransformProvider>());
@@ -30,15 +32,20 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IUsageMeter>(sp => sp.GetRequiredService<UsageMeter>());
         services.TryAddSingleton(sp => new ModePipeline(sp.GetRequiredService<ITransformProvider>(), sp.GetRequiredService<RetryPolicy>(),
             sp.GetRequiredService<IGlossarySource>(), sp.GetRequiredService<IUsageMeter>(), sp.GetRequiredService<IClock>(),
-            sp.GetService<IClipboardReader>(), sp.GetService<PreferenceBook>()));
+            sp.GetService<IClipboardReader>(), sp.GetRequiredService<PreferenceBook>()));
         services.TryAddSingleton(sp => new DictationCoordinator(sp.GetRequiredService<IAudioSource>(), sp.GetRequiredService<ITranscriptionProvider>(),
             sp.GetRequiredService<ModePipeline>(), sp.GetRequiredService<ITranscriptStore>(), sp.GetRequiredService<ITargetService>(),
             sp.GetRequiredService<IInsertionService>(), sp.GetRequiredService<ISettingsSource>(), sp.GetRequiredService<IModeResolver>(),
             sp.GetRequiredService<IDiagnostics>(), sp.GetRequiredService<IClock>(), sp.GetRequiredService<RetryPolicy>(),
-            sp.GetRequiredService<IUsageMeter>(), sp.GetService<IOfflineTranscriber>()) { TransactionLog = sp.GetService<IInsertionTransactionLog>() });
+            sp.GetRequiredService<IUsageMeter>(), sp.GetRequiredService<IOfflineTranscriber>()) { TransactionLog = sp.GetRequiredService<IInsertionTransactionLog>() });
         services.TryAddSingleton<IInsertionTransactionLog>(_ => new InsertionTransactionLog());
         services.TryAddSingleton<DictationService>();
         services.TryAddSingleton<TranscriptUseCases>();
         return services;
     }
+
+    /// <summary>Pooled connections are recycled at least every two minutes. Public so the composition test can check it.</summary>
+    public static readonly TimeSpan HandlerConnectionLifetime = TimeSpan.FromMinutes(2);
+
+    static HttpMessageHandler CreateLongLivedHandler() => new SocketsHttpHandler { PooledConnectionLifetime = HandlerConnectionLifetime };
 }

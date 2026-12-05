@@ -1,3 +1,5 @@
+using HighTemplar.Engine;
+
 namespace HighTemplar.Windows;
 
 /// <summary>What hold-to-talk needs from dictation (an adapter over DictationService.HoldStartAsync and HoldStopAsync).</summary>
@@ -5,6 +7,11 @@ public interface IHoldDictation
 {
     Task HoldStartAsync();
     Task HoldStopAsync();
+    /// <summary>
+    /// Starts like <see cref="HoldStartAsync"/> but returns why a start did not happen (no microphone, already running).
+    /// Adapters over a result-returning service override this; the default wraps <see cref="HoldStartAsync"/> and reports success.
+    /// </summary>
+    async Task<Result<Guid>> TryHoldStartAsync() { await HoldStartAsync(); return Result<Guid>.Success(Guid.Empty); }
 }
 
 /// <summary>
@@ -19,6 +26,13 @@ public sealed class HoldToTalkController : IDisposable
     readonly object gate = new();
     Task chain = Task.CompletedTask;
     bool started;
+    volatile bool disposed;
+
+    /// <summary>
+    /// Raised (on a pool thread) when a press could not start dictation, with the reason, so the host can tell the user.
+    /// Not raised for an already-running session, which is a normal re-press.
+    /// </summary>
+    public event Action<ReasonCode>? StartFailed;
 
     public HoldToTalkController(HoldKeyWatcher watcher, IHoldDictation dictation, Func<bool> enabled)
     {
@@ -38,10 +52,22 @@ public sealed class HoldToTalkController : IDisposable
 
     void OnPressed() => Enqueue(async () =>
     {
-        if (!enabled() || started) return;
+        if (disposed || !enabled() || started) return;
         started = true;
-        try { await dictation.HoldStartAsync(); } catch { started = false; }
+        try
+        {
+            var r = await dictation.TryHoldStartAsync();
+            if (r.Ok) return;
+            started = false; // a refused start leaves nothing to stop, and a later press may start again
+            if (r.Reason != ReasonCode.AlreadyRunning) ReportFailure(r.Reason);
+        }
+        catch (Exception) { started = false; ReportFailure(ReasonCode.InternalError); }
     });
+
+    void ReportFailure(ReasonCode reason)
+    {
+        try { StartFailed?.Invoke(reason); } catch (Exception) { /* a host handler must not break the chain */ }
+    }
 
     void OnReleased() => Enqueue(async () =>
     {
@@ -50,7 +76,16 @@ public sealed class HoldToTalkController : IDisposable
         try { await dictation.HoldStopAsync(); } catch { }
     });
 
-    public void Dispose() { watcher.Pressed -= OnPressed; watcher.Released -= OnReleased; watcher.Dispose(); }
+    /// <summary>
+    /// Stops listening to the key. A session still held at this point (the host rebinding the key, or quitting) is stopped, after any
+    /// queued start has finished, so no recording is left running with nothing to end it. Does not block: await <see cref="Idle"/> to wait.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (gate) { if (disposed) return; disposed = true; }
+        watcher.Pressed -= OnPressed; watcher.Released -= OnReleased; watcher.Dispose();
+        OnReleased();
+    }
 }
 
 /// <summary>Turns the stored shortcut text ("F9", "Pause", "A") into a virtual-key code.</summary>

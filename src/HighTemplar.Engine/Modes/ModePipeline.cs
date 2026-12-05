@@ -16,7 +16,8 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
     {
         var spec = ModeCatalog.Get(r.Mode);
         var mode = spec.Mode;
-        var hits = spec.Path == ModePath.NoCall ? [] : GlossaryMatcher.Match(r.Raw, glossary.Current, mode, r.Target.AppLabel);
+        var terms = spec.Path == ModePath.NoCall ? Glossary.Empty : ReadGlossary();
+        var hits = spec.Path == ModePath.NoCall ? [] : GlossaryMatcher.Match(r.Raw, terms, mode, r.Target.AppLabel);
 
         if (spec.Path == ModePath.NoCall)
             return new(TransformOutcome.Skipped, null, ReasonCode.None, 0, ProviderId.None, mode, ContextPack.Empty);
@@ -59,12 +60,20 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
 
         if (spec.ValidateLiterals)
         {
-            var check = LiteralValidator.Validate(prepared, output, glossary.Current.Entries.Select(e => e.Path).Where(p => !string.IsNullOrEmpty(p))!);
+            var check = LiteralValidator.Validate(prepared, output, terms.Entries.Select(e => e.Path).Where(p => !string.IsNullOrEmpty(p))!);
             if (!check.Ok)
                 return new(TransformOutcome.Failed, null, ReasonCode.TransformValidationFailed, call.Retries, transformer.Id, mode, pack);
         }
         if (mode == DictationMode.Handoff)
             output = $"Handoff {DateOnly.FromDateTime(clock.UtcNow.UtcDateTime):yyyy-MM-dd}\n\n{output}";
         return new(TransformOutcome.Succeeded, output, ReasonCode.None, call.Retries, transformer.Id, mode, pack);
+    }
+
+    /// <summary>A glossary that cannot be read must cost the user the glossary, never the take: it degrades to no glossary.</summary>
+    Glossary ReadGlossary()
+    {
+        try { return glossary.Current ?? Glossary.Empty; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return Glossary.Empty; }
     }
 }

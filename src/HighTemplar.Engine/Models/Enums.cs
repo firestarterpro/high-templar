@@ -24,7 +24,7 @@ public enum InsertPreference
 
 public enum ClipboardPolicy { KeepDictatedText, PreservePreviousText, CopyOnly }
 
-public enum ProviderId { None, Groq, OfflineWhisper, Other }
+public enum ProviderId { None, Groq, OfflineWhisper, Other, Gemini, Parakeet }
 
 public enum TransformOutcome { NotAttempted, Skipped, Succeeded, Failed }
 
@@ -104,5 +104,13 @@ public enum ReasonCode
     PersistenceFailed,
     InvalidTransition,
     AlreadyRunning,
-    TranscriptNotFound
+    TranscriptNotFound,
+
+    // Context, research and surfaces
+    InvalidSettings = 700,
+    StaleSelection,
+    ResearchUnavailable,
+    CredentialUnavailable,
+    UnsupportedIntent,
+    VersionMismatch
 }

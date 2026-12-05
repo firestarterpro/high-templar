@@ -1,0 +1,51 @@
+using System.Diagnostics;
+using System.Text;
+using HighTemplar.Engine;
+
+namespace HighTemplar.Windows;
+
+/// <summary>Captures and observes the foreground window as <see cref="TargetInfo"/> evidence. Control-level evidence (UIA) is a later refinement.</summary>
+public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null) : ITargetService
+{
+    public Task<TargetInfo> CaptureAsync(CancellationToken ct) => Task.FromResult(Read(Native.GetForegroundWindow()));
+
+    public Task<TargetInfo> ObserveAsync(TargetInfo captured, CancellationToken ct)
+    {
+        bool exists = captured.WindowHandle != 0 && Native.IsWindow((nint)captured.WindowHandle);
+        var now = Read(Native.GetForegroundWindow());
+        return Task.FromResult(exists ? now : now with { WindowExists = false });
+    }
+
+    TargetInfo Read(nint hwnd)
+    {
+        if (hwnd == 0) return new() { WindowExists = false, Supported = false };
+        Native.GetWindowThreadProcessId(hwnd, out uint pid);
+        string name = "";
+        try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
+        var profile = AppProfiles.Find(name, profiles);
+        return new()
+        {
+            WindowHandle = hwnd,
+            ProcessId = (int)pid,
+            ProcessName = name,
+            AppLabel = name,
+            Class = profile?.Class ?? TargetClass.Unknown,
+            IsElevated = IsElevated((int)pid),
+            SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
+            IsHighTemplar = pid == ownProcessId,
+        };
+    }
+
+    static bool IsElevated(int pid)
+    {
+        nint proc = Native.OpenProcess(0x1000, false, (uint)pid); // QUERY_LIMITED_INFORMATION
+        if (proc == 0) return true; // cannot even open it: treat as higher privilege, never as insertable
+        try
+        {
+            if (!Native.OpenProcessToken(proc, 0x0008, out nint tok)) return true;
+            try { return Native.GetTokenInformation(tok, 20 /*TokenElevation*/, out int e, 4, out _) && e != 0; }
+            finally { Native.CloseHandle(tok); }
+        }
+        finally { Native.CloseHandle(proc); }
+    }
+}

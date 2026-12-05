@@ -1,0 +1,51 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace HighTemplar.Windows;
+
+/// <summary>Thin Win32 surface. Everything here is compile-checked only in the cloud; live behavior is verified in Phase 7.</summary>
+internal static class Native
+{
+    public const uint InputKeyboard = 1, KeyUp = 0x0002, Unicode = 0x0004;
+    public const ushort VkControl = 0x11, VkShift = 0x10, VkV = 0x56, VkInsert = 0x2D;
+    public const uint CfUnicodeText = 13;
+    public const uint GmemMoveable = 0x0002;
+    public const int GwlExStyle = -20, WsExNoActivate = 0x08000000, WsExToolWindow = 0x80;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KeybdInput { public ushort Vk, Scan; public uint Flags, Time; public nint Extra; }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public struct Input
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public KeybdInput Ki;
+    }
+
+    [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(nint hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll")] public static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint hwnd, int id);
+    [DllImport("user32.dll")] public static extern bool OpenClipboard(nint owner);
+    [DllImport("user32.dll")] public static extern bool CloseClipboard();
+    [DllImport("user32.dll")] public static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] public static extern nint GetClipboardData(uint fmt);
+    [DllImport("user32.dll")] public static extern nint SetClipboardData(uint fmt, nint mem);
+    [DllImport("user32.dll")] public static extern int CountClipboardFormats();
+    [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint fmt);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    [DllImport("kernel32.dll")] public static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")] public static extern nint GlobalLock(nint mem);
+    [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(nint mem);
+    [DllImport("kernel32.dll")] public static extern nint OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(nint h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(nint proc, uint flags, StringBuilder name, ref uint size);
+    [DllImport("advapi32.dll")] public static extern bool OpenProcessToken(nint proc, uint access, out nint token);
+    [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(nint token, int cls, out int info, int len, out int ret);
+}

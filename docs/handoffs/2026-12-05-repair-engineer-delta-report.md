@@ -138,7 +138,7 @@ Fixtures changed (additive fields only): `view.lens.json`, `view.session.json`, 
 
 Checkpoint after pass 3 (this PC, [auto], run once): `HighTemplar.sln` builds with 0 warnings and 0 errors; main tests 600/600, Windows tests 197/197, speech tests 5/5; `dotnet build src/HighTemplar.WinUI -c Release -r win-x64` clean with 0 warnings. Logi surface tests 48/48.
 
-Commits: High Templar `repair/functional-2026-12-05` at the commit that contains this file, on top of 4829507 (merges `db727a2` limits and `09a535d` surface, plus `6e38a99` hold keys and `973d9fc` handoff); Logi `feature/high-templar-surface` at `17745a3` (on top of `cbdc8f7`).
+Commits: High Templar `repair/functional-2026-12-05` at the commit that contains this file, on top of 197de19 (merges `db727a2` limits and `09a535d` surface, plus `6e38a99` hold keys and `973d9fc` handoff); Logi `feature/high-templar-surface` at `17745a3` (on top of `cbdc8f7`).
 
 ## 3. Reasoning behind the main decisions
 - **Fail closed on unknown protection.** A password in a browser field is worse than one extra copy-only take. The cost is limited to cases where UIA gave no answer.

@@ -12,7 +12,7 @@ Companion spec: `docs/handoffs/2026-12-05-logi-console-integration-spec.md` (pag
 
 ## 2. Transport (recommended; confirmed by the Phase 6 spike)
 
-- Windows named pipe per user: `\\.\pipe\HighTemplar.Surface.v1.<user-sid-hash>`, created with `PipeOptions.CurrentUserOnly`. High Templar listens; surfaces connect.
+- Windows named pipe per user: `\\.\pipe\HighTemplar.Surface.v1.<user-sid-hash>`, created with `PipeOptions.CurrentUserOnly`. `<user-sid-hash>` is the first 16 lowercase hex characters of SHA-256 over the UTF-8 text of the current user's SID string (for example `S-1-5-21-...`); High Templar exposes it as `SurfacePipeServer.NameFor(sid)`. The server uses 64 KB pipe buffers. High Templar listens; surfaces connect.
 - UTF-8 JSON, one message per line, 64 KB maximum per message.
 - Client reconnect with backoff 0.5 s to 5 s plus jitter. `ping`/`pong` every 5 s; three misses mean disconnected. After reconnecting the client re-sends `hello`, re-subscribes and receives fresh snapshots.
 - No shared mutable files and no simulated shortcuts as the integration path.

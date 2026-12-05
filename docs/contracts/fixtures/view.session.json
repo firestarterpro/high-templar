@@ -1,0 +1,14 @@
+{
+  "state": "idle",
+  "mode": 1,
+  "modeLabel": "Clean",
+  "armedMode": null,
+  "activeTranscriptId": "<guid>",
+  "activeProtected": false,
+  "target": "notepad",
+  "provider": "Groq",
+  "clipboardPolicy": "KeepDictatedText",
+  "lastInsertion": "NotAttempted",
+  "failureReason": null,
+  "privacyBlank": false
+}

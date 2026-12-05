@@ -297,6 +297,7 @@ public class SurfaceEndpointTests
         Assert.True(caps["lens.grid"]!.GetValue<bool>());
         Assert.False(caps["lens.focus"]!.GetValue<bool>());
         Assert.False(caps["pack.set"]!.GetValue<bool>());
+        Assert.False(caps["record.hold"]!.GetValue<bool>());
         Assert.Contains("selection.step", again.Body["intents"]!.AsArray().Select(n => n!.GetValue<string>()));
 
         var bad = new SurfaceEndpoint(new FakeHost(), new UnavailableChunkEditor());
@@ -327,7 +328,7 @@ public class SurfaceEndpointTests
         string next = "Brand new text. It has two sentences.";
         host.Current = FakeHost.Text(next);
         Assert.True(ep.Refresh());
-        var ev = ep.Pending.Dequeue();
+        Assert.True(ep.Pending.TryDequeue(out var ev));
         Assert.Equal("view.changed", ev.Name);
         Assert.True(ev.Sensitive);
         Assert.False(ep.Refresh());

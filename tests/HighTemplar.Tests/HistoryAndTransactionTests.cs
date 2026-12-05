@@ -95,7 +95,7 @@ public class InsertionTransactionTests
     }
 
     [Fact]
-    public async Task A_protected_field_hold_is_logged_as_refused_with_the_text_kept()
+    public async Task A_protected_field_hold_is_logged_as_refused_without_the_text()
     {
         var rig = new Rig(Rig.OneUtterance(r => r.Targets.Observe = c => c with { IsProtectedField = true }));
         var done = new TaskCompletionSource<SessionResult>();
@@ -105,7 +105,9 @@ public class InsertionTransactionTests
         var t = Assert.Single(rig.TransactionLog.Recent(5));
         Assert.True(t.NeedsRecovery);
         Assert.Equal(InsertionOutcome.Refused, t.Outcome);
-        Assert.Equal("Hello world.", t.RecoveryText);
+        // The words stay in the (masked) transcript store; the recovery log never carries text dictated into a protected field.
+        Assert.Equal("", t.RecoveryText);
+        Assert.Equal("", t.IntendedText);
     }
 }
 

@@ -5,6 +5,9 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HighTemplar.Windows.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
     <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />

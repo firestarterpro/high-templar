@@ -14,6 +14,7 @@ public static class WindowsServiceCollectionExtensions
     {
         services.TryAddSingleton<IAudioSource, WaveInAudioSource>();
         services.TryAddSingleton<ClipboardAccess>();
+        services.TryAddSingleton<IClipboardReader>(sp => new ClipboardTextReader(sp.GetRequiredService<ClipboardAccess>()));
         services.TryAddSingleton<ITargetService>(_ => new WinTargetService(Environment.ProcessId, uia: uia));
         services.TryAddSingleton<IInsertionService>(sp => new WinInsertionService(sp.GetRequiredService<ITargetService>(), sp.GetRequiredService<ClipboardAccess>(), uia: uia as IUiaInserter));
         return services;

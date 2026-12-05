@@ -16,7 +16,8 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
     {
         var spec = ModeCatalog.Get(r.Mode);
         var mode = spec.Mode;
-        var hits = spec.Path == ModePath.NoCall ? [] : GlossaryMatcher.Match(r.Raw, glossary.Current, mode, r.Target.AppLabel);
+        var terms = spec.Path == ModePath.NoCall ? Glossary.Empty : ReadGlossary();
+        var hits = spec.Path == ModePath.NoCall ? [] : GlossaryMatcher.Match(r.Raw, terms, mode, r.Target.AppLabel);
 
         if (spec.Path == ModePath.NoCall)
             return new(TransformOutcome.Skipped, null, ReasonCode.None, 0, ProviderId.None, mode, ContextPack.Empty);
@@ -46,23 +47,43 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
         }
         var pack = ContextPackBuilder.Build(spec, hits, r.Settings.StandingRules, r.Target, clip, r.Settings.Caps.ClipboardTokenCap);
 
-        var call = await retry.ExecuteAsync(c => transformer.TransformAsync(prepared, mode, r.Settings.VocabularyHints, pack, c), ct);
-        meter.RecordText(call.Attempts, (long)call.Attempts * (Text.Tokens(prepared) + pack.EstimatedTokens + 180),
-            Text.Tokens(call.Value), call.Reason == ReasonCode.ProviderRateLimited);
+        // Admission before each call: the estimate (the prompt plus a reply about as long as the text) is counted against the minute window now.
+        // A full window that does not free within the wait bound skips the call, so the raw text is held or inserted by the usual mode rules.
+        long inputEstimate = Text.Tokens(prepared) + pack.EstimatedTokens + 180;
+        long admitTokens = inputEstimate + Text.Tokens(prepared);
+        bool called = false;
+        var call = await retry.ExecuteAsync(async c =>
+        {
+            await ProviderLimiting.AdmitTextOrThrowAsync(meter, admitTokens, r.Settings.Caps, c);
+            called = true;
+            return await transformer.TransformAsync(prepared, mode, r.Settings.VocabularyHints, pack, c);
+        }, ct);
+        // Only a successful call is usage; a failed or rate-limited attempt is not billed as a request or as tokens. The rate-limit hit still counts.
+        bool rateLimited = call.Reason == ReasonCode.ProviderRateLimited;
+        if (call.Ok || rateLimited)
+            meter.RecordText(call.Ok ? 1 : 0, call.Ok ? inputEstimate : 0, call.Ok ? Text.Tokens(call.Value) : 0, rateLimited);
         if (!call.Ok)
-            return new(TransformOutcome.Failed, null, call.Reason, call.Retries, transformer.Id, mode, pack);
+            return new(TransformOutcome.Failed, null, call.Reason, call.Retries, called ? transformer.Id : ProviderId.None, mode, pack);
         string output = call.Value!.Trim();
         if (!TextHygiene.IsInsertable(output))
             return new(TransformOutcome.Failed, null, ReasonCode.TransformFailed, call.Retries, transformer.Id, mode, pack);
 
         if (spec.ValidateLiterals)
         {
-            var check = LiteralValidator.Validate(prepared, output, glossary.Current.Entries.Select(e => e.Path).Where(p => !string.IsNullOrEmpty(p))!);
+            var check = LiteralValidator.Validate(prepared, output, terms.Entries.Select(e => e.Path).Where(p => !string.IsNullOrEmpty(p))!);
             if (!check.Ok)
                 return new(TransformOutcome.Failed, null, ReasonCode.TransformValidationFailed, call.Retries, transformer.Id, mode, pack);
         }
         if (mode == DictationMode.Handoff)
             output = $"Handoff {DateOnly.FromDateTime(clock.UtcNow.UtcDateTime):yyyy-MM-dd}\n\n{output}";
         return new(TransformOutcome.Succeeded, output, ReasonCode.None, call.Retries, transformer.Id, mode, pack);
+    }
+
+    /// <summary>A glossary that cannot be read must cost the user the glossary, never the take: it degrades to no glossary.</summary>
+    Glossary ReadGlossary()
+    {
+        try { return glossary.Current ?? Glossary.Empty; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return Glossary.Empty; }
     }
 }

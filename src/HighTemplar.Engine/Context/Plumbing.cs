@@ -91,7 +91,12 @@ public sealed class CompositeUsageReporter(params IUsageReporter[] reporters) : 
     }
 }
 
-/// <summary>Keeps counts in the local <see cref="IUsageMeter"/> and forwards to an external reporter, so caps and Observatory agree.</summary>
+/// <summary>
+/// Keeps counts in the local <see cref="IUsageMeter"/> and forwards to an external reporter, so caps and Observatory agree.
+/// NOT WIRED in production, on purpose: <c>DictationCoordinator</c> and <c>ModePipeline</c> already record usage on the meter directly
+/// (successful calls only). Registering this reporter as well would count every call twice and trip the caps at half the real usage.
+/// Before wiring Observatory reporting, make this forward-only (no <c>meter.Record*</c> calls) or remove the direct recording.
+/// </summary>
 public sealed class MeteringUsageReporter(IUsageMeter meter, IUsageReporter? downstream = null) : IUsageReporter
 {
     public void Report(UsageEvent u)

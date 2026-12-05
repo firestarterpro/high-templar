@@ -14,7 +14,7 @@ public static class TakeNotices
         TakeOutcome.Cancelled => null,
         TakeOutcome.InsertionUnconfirmed => "Pasted. Windows can't confirm it landed; the text is also on the clipboard (Ctrl+V).",
         TakeOutcome.CopiedOnly => "Copied to the clipboard only. Press Ctrl+V where you want it.",
-        TakeOutcome.Held => HeldMessage(take.Reason),
+        TakeOutcome.Held => HeldMessage(take.Reason == ReasonCode.TransformFailed && take.Transcript?.TransformReason == ReasonCode.ProviderLimitReached ? ReasonCode.ProviderLimitReached : take.Reason),
         TakeOutcome.NothingToInsert => NothingMessage(take.Reason),
         _ => FailedMessage(take.Reason)
     };
@@ -29,11 +29,28 @@ public static class TakeNotices
             _ => null
         };
 
+    /// <summary>
+    /// Why a start was refused (the session never began, so no take or session result will arrive). Null when nothing needs saying
+    /// (a plain cancel). Fixed texts only: nothing from the exception that caused it.
+    /// </summary>
+    public static string? DescribeStartFailure(ReasonCode reason) => reason switch
+    {
+        ReasonCode.None or ReasonCode.Cancelled => null,
+        ReasonCode.AudioDeviceUnavailable => "No microphone could be opened. Check that one is connected and that Windows allows desktop apps to use it.",
+        ReasonCode.AlreadyRunning => "Dictation is already running. If hold-to-talk started it, release the key to stop.",
+        _ => $"Dictation could not start ({reason}). Open Diagnostics for details."
+    };
+
+    /// <summary>High Templar's own pre-call limit (a plain sentence; no window names, numbers or text).</summary>
+    const string LimitMessage = "High Templar paused to stay under the Groq plan limit, so nothing was sent. Try again in a minute, or turn on offline transcription.";
+
     static string FailedMessage(ReasonCode reason) => reason switch
     {
         ReasonCode.ProviderNotConfigured => "No Groq key is set. Open Settings, paste your key and Save, or turn on offline transcription.",
         ReasonCode.ProviderAuth => "Groq rejected the key. Open Settings and paste a valid key.",
+        ReasonCode.DailyCapReached => "Today's audio cap is reached. Raise it in Settings or turn on offline transcription.",
         ReasonCode.ProviderRateLimited => "Groq's limit was reached. Try again in a minute.",
+        ReasonCode.ProviderLimitReached => LimitMessage,
         ReasonCode.ProviderTimeout or ReasonCode.ProviderNetwork or ReasonCode.ProviderUnavailable => "Could not reach Groq. Check the connection and try again.",
         ReasonCode.OfflineEngineMissing or ReasonCode.OfflineEngineFailed => "Offline transcription is not working. Check the Offline folder.",
         ReasonCode.AudioDeviceUnavailable => "No microphone could be opened.",
@@ -52,6 +69,7 @@ public static class TakeNotices
         ReasonCode.TargetProtectedField => "That is a password field. Nothing was pasted.",
         ReasonCode.HeldForReview => "Held for review. Open Recovery to insert it.",
         ReasonCode.TransformFailed => "The rewrite failed, so the take was held. Open Recovery to insert the raw text.",
+        ReasonCode.ProviderLimitReached => "The rewrite was skipped to stay under the Groq plan limit, so the take was held. Open Recovery to insert the raw text.",
         _ => $"Held ({reason}). The text is saved; open Recovery."
     };
 

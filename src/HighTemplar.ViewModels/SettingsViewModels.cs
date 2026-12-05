@@ -67,7 +67,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
         Check("Audio seconds per day", AudioSecondsPerDay, AudioSeconds);
         Check("Clipboard excerpt tokens", ClipboardTokenCap, ClipboardTokens);
         Check("Warning percent", WarnPercent, WarnPercentRange);
-        if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Try F1 to F24, a letter or digit, Pause, Insert or Home.");
+        if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Pick a key that types nothing: F1 to F24, Pause, ScrollLock, Insert, Home, End, PageUp or PageDown. Letters, digits and Space are not allowed because they would start a recording while you type.");
         return list;
     }
 
@@ -76,7 +76,8 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
     {
         Errors = Validate();
         if (Errors.Count > 0) { Message = "Not saved: fix the highlighted values."; return false; }
-        var caps = new UsageCaps
+        // Start from the saved caps so the provider-limit fields this page does not edit (per-minute, per-hour, speech per day) survive a save.
+        var caps = editor.Load().Caps with
         {
             TextTokensPerDay = TextTokensPerDay, TextRequestsPerDay = TextRequestsPerDay, AudioSecondsPerDay = AudioSecondsPerDay,
             ClipboardTokenCap = ClipboardTokenCap, WarnFraction = WarnPercent / 100.0

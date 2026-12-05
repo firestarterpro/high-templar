@@ -1,0 +1,13 @@
+{
+  "selected": true,
+  "textRef": {
+    "transcriptId": "<guid>",
+    "field": "transformed",
+    "version": "<version>"
+  },
+  "anchorChunkId": "<chunk>",
+  "activeChunkId": "<chunk>",
+  "startIndex": 0,
+  "endIndex": 0,
+  "chunkCount": 4
+}

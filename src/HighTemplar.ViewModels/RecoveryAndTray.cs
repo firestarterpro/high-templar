@@ -11,7 +11,14 @@ public interface IRecoveryTransactions
     Task<string> CopyTextAsync(string text);
 }
 
-public sealed record RecoveryTransaction(Guid TakeId, InsertionOutcome Outcome, string Explanation, string Preview, string Text);
+/// <summary>
+/// One insertion attempt that needs attention. For a protected (password) destination <see cref="IsProtected"/> is true, the preview is a
+/// fixed mask and <see cref="Text"/> is empty: the dictated text is not kept by the view model, shown or copyable.
+/// </summary>
+public sealed record RecoveryTransaction(Guid TakeId, InsertionOutcome Outcome, string Explanation, string Preview, string Text, bool IsProtected = false)
+{
+    public bool CanCopy => !IsProtected && Text.Length > 0;
+}
 
 public sealed class RecoveryTransactionsAdapter(IInsertionTransactionLog log, IInsertionService insertion) : IRecoveryTransactions
 {
@@ -60,16 +67,26 @@ public sealed class RecoveryViewModel(ITakeActions takes, IRecoveryTransactions?
         Attempts.Clear();
         if (transactions is not null)
             foreach (var t in transactions.Recent(10).Where(t => t.NeedsRecovery))
-                Attempts.Add(new(t.TakeId, t.Outcome, $"{Explain(t.Outcome)} ({t.Reason})",
-                    t.RecoveryText.Length > 80 ? t.RecoveryText[..80] + "..." : t.RecoveryText, t.RecoveryText));
+                Attempts.Add(IsProtectedAttempt(t)
+                    ? new(t.TakeId, t.Outcome, $"{Explain(t.Outcome)} ({t.Reason})", ProtectedPlaceholder, "", IsProtected: true)
+                    : new(t.TakeId, t.Outcome, $"{Explain(t.Outcome)} ({t.Reason})",
+                        t.RecoveryText.Length > 80 ? t.RecoveryText[..80] + "..." : t.RecoveryText, t.RecoveryText));
         int n = Items.Count + Attempts.Count;
         Message = n == 0 ? "Nothing to recover: your recent takes were inserted." : $"{Items.Count} take(s) and {Attempts.Count} attempt(s) can be recovered.";
     }
 
+    /// <summary>Shown in place of text that was meant for a password field.</summary>
+    public const string ProtectedPlaceholder = "****** (hidden: password field)";
+
+    /// <summary>A protected destination, however the log recorded it: the observed target says so, or the refusal reason does.</summary>
+    static bool IsProtectedAttempt(InsertionTransaction t) => t.Target.IsProtectedField || t.Reason == ReasonCode.TargetProtectedField;
+
     public async Task CopyAttemptAsync(int index)
     {
         if (transactions is null || index < 0 || index >= Attempts.Count) return;
-        Message = await transactions.CopyTextAsync(Attempts[index].Text);
+        var attempt = Attempts[index];
+        if (!attempt.CanCopy) { Message = attempt.IsProtected ? "Text meant for a password field is never shown or copied." : "There is no text to copy."; return; }
+        Message = await transactions.CopyTextAsync(attempt.Text);
     }
 
     public async Task CopyAsync(Guid id, bool raw = false) => Message = await takes.CopyAsync(id, raw);
@@ -101,4 +118,41 @@ public sealed class TrayViewModel(IDictationControl dictation)
 
     /// <summary>True when closing the window should hide it to the tray instead of exiting. Never hides while dictation is mid-flight in a way the owner cannot see: the HUD still shows.</summary>
     public bool ShouldHideOnClose(bool quitRequested) => CloseToTray && !quitRequested;
+
+    /// <summary>
+    /// True when closing the window should quit the app: the tray is not available, so there is no icon to bring a hidden window back from,
+    /// and a closed window would leave the HUD and hotkeys running with no way to quit.
+    /// </summary>
+    public bool ShouldQuitOnClose(bool quitRequested) => !quitRequested && !CloseToTray;
+
+    /// <summary>False after <see cref="ApplyTrayOutcome"/> was told the tray window could not be created.</summary>
+    public bool TrayAvailable { get; private set; } = true;
+
+    public const string TrayUnavailableNotice =
+        "The tray icon could not be created, so closing the window quits High Templar. Ctrl+Alt+Space still starts dictation.";
+
+    /// <summary>
+    /// Records whether the tray window exists. When it does not, close-to-tray is switched off (a hidden window could never be reopened) and
+    /// the returned text should be shown to the user; otherwise returns null.
+    /// </summary>
+    public string? ApplyTrayOutcome(bool trayCreated)
+    {
+        if (trayCreated) return null;
+        TrayAvailable = false;
+        CloseToTray = false;
+        return TrayUnavailableNotice;
+    }
+}
+
+/// <summary>
+/// Decides whether the host may mark a UI-thread exception as handled. During startup it may not: a failure there must stay visible (the
+/// process ends) instead of leaving a half-built app with a window but no tray, hotkeys or Quit. After startup a failing UI callback is
+/// logged and survived.
+/// </summary>
+public sealed class UiFaultPolicy
+{
+    int finished;
+    public bool StartupFinished => Volatile.Read(ref finished) != 0;
+    public void MarkStartupFinished() => Interlocked.Exchange(ref finished, 1);
+    public bool ShouldMarkHandled => StartupFinished;
 }

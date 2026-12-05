@@ -158,3 +158,21 @@ Done engine-side and pushed; see `2026-12-05-context-research-layer-handoff.md` 
 
 ## Route from the stopping point (owner, 2026-12-05)
 Consolidated evidence report (`2026-12-05-consolidated-evidence-report.md`), then the owner's physical checks, then Gemini as an independent verifier of the finished contract and build (not another redesign), then reconcile its findings, then functional freeze, then the owner's authorization for Fable, then Fable beautifies the working product, then final acceptance, then merge PR 5 to `main`.
+
+
+## Route update and Dark Swarm boundary (owner, 2026-12-05, after AGY pass 2)
+**Finish line, replacing the route above:** picks (owner decisions below) -> AGY delta verification -> functional freeze -> AGY builds the main WinUI/Psionic UI -> High Templar x Logi Cool J real-use acceptance -> Fable as an optional light polish only -> merge to `main`.
+
+**Owner decisions of 2026-12-05 (implemented in the repair branch, see `2026-12-05-repair-engineer-delta-report.md`):**
+1. No in-speech transcript text for the freeze. While speaking the surface publishes accurate recording and listening state; transcript chunks appear after a completed pause or segment; true partial transcription is advertised unavailable. Revisit local Parakeet and Silero partials after the freeze.
+2. Per-minute and per-hour provider limits for the calls High Templar itself makes (Groq speech and Groq text), enforced before the call. High Templar is responsible only for immediate dictation-provider limits.
+3. Letters, digits, Space and other printable keys are rejected as hold-to-talk keys. F9 and the other non-printing keys remain valid.
+4. Dictated text stays excluded from Windows clipboard history and the cloud clipboard. High Templar transcript recovery is authoritative.
+5. Explicit local Copy of a protected take stays. Protection is sticky. A protected take is never automatically inserted elsewhere, never sent for external rewriting, never shown as text on Logi Cool J surfaces, and never routed to Dark Swarm or any external provider. Logi receives masked metadata only.
+
+**Dark Swarm boundary.**
+- **High Templar owns:** microphone and audio lifecycle, VAD and segmentation, the immediate speech-to-text choice, dictation modes, transcripts and recovery, target and insertion safety, clipboard policy, local per-provider dictation caps, and Storm Lens transcript state. It exposes provider usage and capacity as read-only data so Dark Swarm can read it later.
+- **Dark Swarm owns:** cross-project intelligence, research and provider routing, shared model selection, sanitized hosted NIM evaluation routing, explicitly authorized paid Gemini routing, and broader context retrieval and synthesis.
+- **Storage Index and the project registry** stay context sources. High Templar keeps no copies of them.
+- **Dark Swarm is never on the Start, Speak, Transcribe, Transform, Insert path.** Later, High Templar may ask it for context through a bounded interface instead of growing its own context subsystem.
+- **Protected takes, secrets and credentials are never sent through hosted NIM** (or any hosted provider).

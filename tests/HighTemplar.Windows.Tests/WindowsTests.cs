@@ -31,7 +31,7 @@ public class HoldKeyWatcherTests
     public async Task Press_and_release_are_reported_once_each()
     {
         bool down = false; int pressed = 0, released = 0;
-        using var w = new HoldKeyWatcher(0x41, _ => down, TimeSpan.FromMilliseconds(5));
+        using var w = new HoldKeyWatcher(0x41, vk => down && vk == 0x41, TimeSpan.FromMilliseconds(5));
         w.Pressed += () => Interlocked.Increment(ref pressed);
         w.Released += () => Interlocked.Increment(ref released);
         w.Start();
@@ -107,7 +107,7 @@ public class HoldToTalkTests
     public async Task A_quick_tap_still_starts_before_it_stops_and_never_overlaps()
     {
         bool down = false; var rec = new Recorder();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => true);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => down && vk == 0x78, TimeSpan.FromMilliseconds(5)), rec, () => true);
         c.Start();
         await Task.Delay(30); down = true; await Task.Delay(25); down = false;
         for (int i = 0; i < 100; i++) { await c.Idle(); lock (rec.Calls) if (rec.Calls.Count == 2) break; await Task.Delay(20); }
@@ -118,7 +118,7 @@ public class HoldToTalkTests
     public async Task The_key_is_ignored_when_hold_style_is_not_selected()
     {
         bool down = false; var rec = new Recorder();
-        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => false);
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, vk => down && vk == 0x78, TimeSpan.FromMilliseconds(5)), rec, () => false);
         c.Start();
         await Task.Delay(30); down = true; await Task.Delay(40); down = false; await Task.Delay(40);
         await c.Idle();
@@ -128,7 +128,6 @@ public class HoldToTalkTests
     [Theory]
     [InlineData("F9", 0x78)]
     [InlineData("f1", 0x70)]
-    [InlineData("A", 0x41)]
     [InlineData("pause", 0x13)]
     public void Shortcut_text_maps_to_a_virtual_key(string text, int vk)
     {
@@ -140,6 +139,8 @@ public class HoldToTalkTests
     [InlineData("")]
     [InlineData("F99")]
     [InlineData("Ctrl+Z")]
+    [InlineData("A")] [InlineData("z")] [InlineData("7")] [InlineData("Space")] [InlineData(" space ")]
+    [InlineData(";")] [InlineData(",")] [InlineData(".")] [InlineData("-")] [InlineData("/")] [InlineData("Enter")] [InlineData("Tab")] [InlineData("Backspace")]
     public void Unknown_shortcut_text_is_rejected(string text) => Assert.False(KeyNames.TryParse(text, out _));
 }
 
@@ -162,7 +163,7 @@ public class UiaInsertionTests
     public async Task A_confirmed_uia_write_is_the_only_confirmed_insertion_and_skips_the_clipboard()
     {
         var u = new Inserter(UiaInsertOutcome.Confirmed);
-        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u, new InsertionSeams { Foreground = () => 5 });
         var r = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default);
         Assert.Equal(InsertionOutcome.Confirmed, r.Outcome);
         Assert.Equal(InsertionStrategy.UiaValue, r.Strategy);
@@ -178,6 +179,20 @@ public class UiaInsertionTests
         var r = await svc.InsertAsync(new(t, "secret", ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default);
         Assert.Equal(InsertionOutcome.Refused, r.Outcome);
         Assert.Equal(0, u.Calls);
+    }
+
+    [Fact]
+    public async Task Preserve_previous_policy_skips_clipboard_on_confirmed_uia_and_never_restores_on_unconfirmed_paste()
+    {
+        var u = new Inserter(UiaInsertOutcome.Confirmed);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u, new InsertionSeams { Foreground = () => 5 });
+        var confirmed = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.PreservePreviousText, Guid.NewGuid()), default);
+        Assert.Equal(InsertionOutcome.Confirmed, confirmed.Outcome);
+        Assert.Equal(ReasonCode.None, confirmed.ClipboardReason);
+
+        var unconfirmed = ClipboardPolicies.Decide(ClipboardPolicy.PreservePreviousText, false, InsertionOutcome.Unconfirmed);
+        Assert.Equal(ClipboardAction.KeepDictated, unconfirmed.Action);
+        Assert.Equal(ReasonCode.ClipboardRestoreSkippedUnconfirmed, unconfirmed.Reason);
     }
 }
 

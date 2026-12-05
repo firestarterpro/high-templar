@@ -14,6 +14,21 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton(protector ?? CreateDpapi());
         services.TryAddSingleton(sp => new ProtectedSettingsStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Settings, sp.GetRequiredService<IBlobProtector>())));
+        // The learning book is built once from the persisted preferences (the migrated AppMode, Replacement and Formatting entries included).
+        // It is a snapshot: nothing writes learned preferences back yet (Observe has no production caller; see the Pass 2 handoff).
+        // KNOWN LIMITATION (deferred, review finding 34): the container caches this singleton, so if the first read fails (a transient lock, or
+        // a damaged file the user then repairs in Settings) the empty book below lives until restart, with no diagnostic. Glossary.cs fails soft
+        // the same way. The proper fix is a retrying IPreferenceSource that PreferenceBook and the mode resolver read through; it changes the
+        // engine's constructor surface (not owned by this pass), so it is left as is and recorded here.
+        services.TryAddSingleton(sp =>
+        {
+            try
+            {
+                var persisted = sp.GetRequiredService<ProtectedSettingsStore>().Persisted;
+                return new PreferenceBook(persisted.Preferences) { Learning = persisted.Learning };
+            }
+            catch (StateAccessException) { return new PreferenceBook(); } // an unreadable settings file is reported by the settings path itself
+        });
         services.TryAddSingleton<ISettingsSource>(sp => sp.GetRequiredService<ProtectedSettingsStore>());
         services.TryAddSingleton<IProviderSettings>(sp => sp.GetRequiredService<ProtectedSettingsStore>());
         services.TryAddSingleton<ISettingsWriter>(sp => sp.GetRequiredService<ProtectedSettingsStore>());

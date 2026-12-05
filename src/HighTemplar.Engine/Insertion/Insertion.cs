@@ -56,6 +56,8 @@ public static class InsertionPlanner
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.CopiedOnly, false, "Copy only: no input is issued.");
         if (target.IsElevated && !target.SelfElevated)
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetElevated, false, TargetEvaluator.Explain(ReasonCode.TargetElevated));
+        if (target.ProtectionUnverified)
+            return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetProtectionUnverified, false, TargetEvaluator.Explain(ReasonCode.TargetProtectionUnverified));
         if (!target.Supported)
             return new(InsertionStrategy.CopyOnly, PasteChord.None, ReasonCode.TargetUnsupported, false, TargetEvaluator.Explain(ReasonCode.TargetUnsupported));
 
@@ -81,7 +83,7 @@ public static class ClipboardPolicies
     {
         ClipboardPolicy.CopyOnly => new(ClipboardAction.CopyOnly, ReasonCode.None, "Dictated text copied; no input issued."),
         ClipboardPolicy.KeepDictatedText => new(ClipboardAction.KeepDictated, ReasonCode.None,
-            "Dictated text stays on the clipboard. Windows clipboard history (Win+V) may also keep a copy."),
+            "Dictated text stays on the clipboard. It is marked to stay out of Windows clipboard history (Win+V) and the cloud clipboard."),
         _ when previousHadNonTextContent => new(ClipboardAction.KeepDictated, ReasonCode.ClipboardRestoreSkippedRichContent,
             "The previous clipboard held images, files or rich content that cannot be restored safely, so dictated text was kept."),
         _ when outcome != InsertionOutcome.Confirmed => new(ClipboardAction.KeepDictated, ReasonCode.ClipboardRestoreSkippedUnconfirmed,

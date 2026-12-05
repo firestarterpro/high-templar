@@ -1,3 +1,5 @@
+using HighTemplar.Engine;
+
 namespace HighTemplar.Windows;
 
 /// <summary>What hold-to-talk needs from dictation (an adapter over DictationService.HoldStartAsync and HoldStopAsync).</summary>
@@ -5,6 +7,11 @@ public interface IHoldDictation
 {
     Task HoldStartAsync();
     Task HoldStopAsync();
+    /// <summary>
+    /// Starts like <see cref="HoldStartAsync"/> but returns why a start did not happen (no microphone, already running).
+    /// Adapters over a result-returning service override this; the default wraps <see cref="HoldStartAsync"/> and reports success.
+    /// </summary>
+    async Task<Result<Guid>> TryHoldStartAsync() { await HoldStartAsync(); return Result<Guid>.Success(Guid.Empty); }
 }
 
 /// <summary>
@@ -19,6 +26,13 @@ public sealed class HoldToTalkController : IDisposable
     readonly object gate = new();
     Task chain = Task.CompletedTask;
     bool started;
+    volatile bool disposed;
+
+    /// <summary>
+    /// Raised (on a pool thread) when a press could not start dictation, with the reason, so the host can tell the user.
+    /// Not raised for an already-running session, which is a normal re-press.
+    /// </summary>
+    public event Action<ReasonCode>? StartFailed;
 
     public HoldToTalkController(HoldKeyWatcher watcher, IHoldDictation dictation, Func<bool> enabled)
     {
@@ -38,10 +52,22 @@ public sealed class HoldToTalkController : IDisposable
 
     void OnPressed() => Enqueue(async () =>
     {
-        if (!enabled() || started) return;
+        if (disposed || !enabled() || started) return;
         started = true;
-        try { await dictation.HoldStartAsync(); } catch { started = false; }
+        try
+        {
+            var r = await dictation.TryHoldStartAsync();
+            if (r.Ok) return;
+            started = false; // a refused start leaves nothing to stop, and a later press may start again
+            if (r.Reason != ReasonCode.AlreadyRunning) ReportFailure(r.Reason);
+        }
+        catch (Exception) { started = false; ReportFailure(ReasonCode.InternalError); }
     });
+
+    void ReportFailure(ReasonCode reason)
+    {
+        try { StartFailed?.Invoke(reason); } catch (Exception) { /* a host handler must not break the chain */ }
+    }
 
     void OnReleased() => Enqueue(async () =>
     {
@@ -50,10 +76,24 @@ public sealed class HoldToTalkController : IDisposable
         try { await dictation.HoldStopAsync(); } catch { }
     });
 
-    public void Dispose() { watcher.Pressed -= OnPressed; watcher.Released -= OnReleased; watcher.Dispose(); }
+    /// <summary>
+    /// Stops listening to the key. A session still held at this point (the host rebinding the key, or quitting) is stopped, after any
+    /// queued start has finished, so no recording is left running with nothing to end it. Does not block: await <see cref="Idle"/> to wait.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (gate) { if (disposed) return; disposed = true; }
+        watcher.Pressed -= OnPressed; watcher.Released -= OnReleased; watcher.Dispose();
+        OnReleased();
+    }
 }
 
-/// <summary>Turns the stored shortcut text ("F9", "Pause", "A") into a virtual-key code.</summary>
+/// <summary>
+/// Turns the stored shortcut text ("F9", "Pause") into a virtual-key code for HOLD-TO-TALK. Owner decision (2026-12-05): only keys that
+/// type nothing are valid. Letters, digits and Space are rejected, and so is every other printable key, because the watcher does not
+/// swallow the key and an ordinary keystroke in any app (a password field included) would start a recording. Function keys and the
+/// navigation and lock keys below remain valid; modifier names never parse.
+/// </summary>
 public static class KeyNames
 {
     public static bool TryParse(string? text, out int vk)
@@ -61,13 +101,13 @@ public static class KeyNames
         vk = 0;
         var t = (text ?? "").Trim();
         if (t.Length == 0) return false;
-        if (t.Length == 1 && char.IsAsciiLetterOrDigit(t[0])) { vk = char.ToUpperInvariant(t[0]); return true; }
         if ((t[0] is 'F' or 'f') && int.TryParse(t.AsSpan(1), out int n) && n is >= 1 and <= 24) { vk = 0x70 + n - 1; return true; }
         vk = t.ToLowerInvariant() switch
         {
             "pause" => 0x13, "scrolllock" => 0x91, "insert" => 0x2D, "home" => 0x24, "end" => 0x23, "pageup" => 0x21, "pagedown" => 0x22,
-            "space" => 0x20, "capslock" => 0x14, _ => 0
+            "capslock" => 0x14, _ => 0
         };
+        // Modifier names ("Ctrl", "Win", ...) are not in the table above, so they parse to 0 and are rejected here: no key in the table is a modifier.
         return vk != 0;
     }
 }

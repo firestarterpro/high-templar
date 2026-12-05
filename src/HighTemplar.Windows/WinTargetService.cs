@@ -5,8 +5,12 @@ using HighTemplar.Engine;
 namespace HighTemplar.Windows;
 
 /// <summary>Captures and observes the foreground window as <see cref="TargetInfo"/> evidence. Control-level evidence (UIA) is a later refinement.</summary>
-public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null, IUiaProbe? uia = null) : ITargetService
+public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null, IUiaProbe? uia = null, TimeSpan? uiaTimeout = null) : ITargetService
 {
+    readonly TimeSpan readTimeout = uiaTimeout ?? TimeSpan.FromMilliseconds(1500);
+    // A synchronous probe that did not answer is still running on a pool thread; do not start another until it returns.
+    Task<UiaEvidence>? stuckSyncRead;
+
     /// <summary>
     /// The destination is the foreground window, except when that is High Templar itself (the Start button, the palette, or the hotkey
     /// pressed with the Command Center in front). Then it is the app the user was in just before: the first real window behind ours.
@@ -14,8 +18,8 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
     public Task<TargetInfo> CaptureAsync(CancellationToken ct)
     {
         nint front = Native.GetForegroundWindow();
-        if (front != 0 && OwnerPid(front) == ownProcessId && PreviousApp(front) is { } before) return Task.FromResult(Read(before));
-        return Task.FromResult(Read(front));
+        if (front != 0 && OwnerPid(front) == ownProcessId && PreviousApp(front) is { } before) return ReadAsync(before, ct);
+        return ReadAsync(front, ct);
     }
 
     /// <summary>
@@ -32,7 +36,7 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             for (int i = 0; i < 20 && Native.GetForegroundWindow() != (nint)captured.WindowHandle; i++) await Task.Delay(25, ct);
             await Task.Delay(60, ct); // let the target restore its focused control before keys are sent
         }
-        var now = Read(Native.GetForegroundWindow());
+        var now = await ReadAsync(Native.GetForegroundWindow(), ct);
         return exists ? now : now with { WindowExists = false };
     }
 
@@ -52,16 +56,19 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         return pick is null ? null : pick.Handle;
     }
 
-    TargetInfo Read(nint hwnd)
+    async Task<TargetInfo> ReadAsync(nint hwnd, CancellationToken ct)
     {
         if (hwnd == 0) return new() { WindowExists = false, Supported = false };
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         string name = "";
-        try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
+        try { using var proc = Process.GetProcessById((int)pid); name = proc.ProcessName.ToLowerInvariant(); } catch { }
         var profile = AppProfiles.Find(name, profiles);
         var (control, isPassword) = FocusedControl(hwnd);
-        // UIA reads the system-wide focused element, which is only this window's when it is in front.
-        var ev = pid == ownProcessId || hwnd != Native.GetForegroundWindow() ? null : uia?.ReadFocused();
+        // UIA reads the system-wide focused element, which is only this window's when it is in front (and never our own).
+        bool uiaApplicable = pid != ownProcessId && hwnd == Native.GetForegroundWindow();
+        var ev = uiaApplicable ? await ReadUiaBoundedAsync(ct) : null;
+        var cls = profile?.Class ?? ControlHeuristics.ClassifyWindow(TopClass(hwnd));
+        var (isProtected, unverified) = ControlHeuristics.ResolveProtection(cls, isPassword, control.Length > 0, ev, uiaApplicable);
         return new()
         {
             WindowHandle = hwnd,
@@ -69,21 +76,49 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             ProcessName = name,
             AppLabel = name,
             WindowTitle = Title(hwnd),
-            Class = profile?.Class ?? ControlHeuristics.ClassifyWindow(TopClass(hwnd)),
+            Class = cls,
             IsElevated = IsElevated((int)pid),
             SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
             ControlKey = control,
-            IsProtectedField = isPassword || ev is { Known: true, IsPassword: true },
+            IsProtectedField = isProtected,
+            ProtectionUnverified = unverified,
             SupportsUiaValue = ev is { Known: true, SupportsValueWrite: true },
             IsHighTemplar = pid == ownProcessId,
         };
     }
 
     /// <summary>
+    /// A hung UI Automation provider (a busy browser) must not hang the coordinator in the Inserting state: no answer within the bound
+    /// is "unknown". Never blocks the calling thread (the hotkey path runs on the UI thread) and honours cancellation.
+    /// </summary>
+    internal async Task<UiaEvidence> ReadUiaBoundedAsync(CancellationToken ct)
+    {
+        var unknown = new UiaEvidence(false, false, false, "");
+        if (uia is null) return unknown;
+        try
+        {
+            Task<UiaEvidence> read;
+            if (uia is IUiaProbeAsync probe) read = probe.ReadFocusedAsync(ct);
+            else
+            {
+                var stuck = Volatile.Read(ref stuckSyncRead);
+                if (stuck is { IsCompleted: false }) return unknown; // fail closed without adding another blocked worker
+                read = Task.Run(uia.ReadFocused);
+                Volatile.Write(ref stuckSyncRead, read);
+            }
+            var finished = await Task.WhenAny(read, Task.Delay(readTimeout, ct));
+            if (finished != read) { ct.ThrowIfCancellationRequested(); _ = read.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); return unknown; }
+            return await read;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return unknown; }
+    }
+
+    /// <summary>
     /// Focused control of the foreground thread. Detects classic Win32 password edits (ES_PASSWORD). Browser and UWP password fields
     /// need UI Automation (IsPassword) and are NOT detected yet.
     /// </summary>
-    static (string Key, bool Password) FocusedControl(nint top)
+    internal static (string Key, bool Password) FocusedControl(nint top)
     {
         uint tid = Native.GetWindowThreadProcessId(top, out _);
         var gti = new Native.GuiThreadInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<Native.GuiThreadInfo>() };

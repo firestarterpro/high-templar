@@ -1,0 +1,10 @@
+<Project>
+  <!-- Applies to src/ and tests/ only; the prototype HighTemplar.csproj sets its own values. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'HighTemplar'">
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

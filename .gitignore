@@ -12,3 +12,6 @@ obj/
 *.dat
 *.tmp
 publish/
+
+# Owner scratch folder with built binaries; never commit
+Recycle Bin/

@@ -25,7 +25,8 @@ public sealed class PrototypeStateMigrator(IBlobProtector protector, HighTemplar
             return new(MigrationStatus.AlreadyMigrated, 0, 0, false, false, "Already migrated; nothing changed.");
         if (!File.Exists(prototypePath))
             return new(MigrationStatus.NoPrototypeState, 0, 0, false, false, "No prototype state found.");
-        if (settings is { Exists: true } || File.Exists(paths.Transcripts))
+        // A 2.0 settings file that holds no key is only defaults (an earlier launch wrote it): it must not block carrying the key over.
+        if (settings is { Exists: true, HasGroqKey: true } || File.Exists(paths.Transcripts))
             return new(MigrationStatus.DestinationNotEmpty, 0, 0, false, false, "2.0 state already exists; migration will not overwrite it.");
 
         JsonElement root;
@@ -53,7 +54,8 @@ public sealed class PrototypeStateMigrator(IBlobProtector protector, HighTemplar
             converted.GroqApiKey.Length > 0, hadOpenAi, "Prototype state read; the original file was not modified.");
         if (settings is null || transcripts is null) return report;
 
-        settings.Update(_ => converted);
+        if (settings.Exists) settings.Update(p => p with { GroqApiKey = converted.GroqApiKey }); // keep the 2.0 choices already made, add only the key
+        else settings.Update(_ => converted);
         foreach (var t in history.OrderBy(t => t.Captured)) await transcripts.SaveAsync(t, ct);
         Directory.CreateDirectory(paths.Root);
         File.WriteAllText(paths.MigrationMarker, JsonSerializer.Serialize(new

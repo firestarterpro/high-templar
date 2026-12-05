@@ -215,11 +215,22 @@ public class MigrationTests
         Assert.Equal(DictationMode.Formal, env.Settings.Persisted.Mode);
 
         using var other = Make();
-        other.Settings.Update(p => p with { Mode = DictationMode.Shorthand });
+        other.Settings.Update(p => p with { Mode = DictationMode.Shorthand, GroqApiKey = "gsk_existing" });
         var blocked = await other.Migrator.MigrateAsync(other.Settings, other.Transcripts);
         Assert.Equal(MigrationStatus.DestinationNotEmpty, blocked.Status);
         Assert.Equal(DictationMode.Shorthand, other.Settings.Persisted.Mode);
         Assert.False(File.Exists(other.Paths.MigrationMarker));
+    }
+
+    [Fact]
+    public async Task Keyless_defaults_written_by_an_earlier_launch_do_not_block_carrying_the_key_over()
+    {
+        using var env = Make();
+        env.Settings.Update(p => p with { Mode = DictationMode.Shorthand }); // an earlier 2.0 launch wrote defaults with no key
+        var report = await env.Migrator.MigrateAsync(env.Settings, env.Transcripts);
+        Assert.Equal(MigrationStatus.Migrated, report.Status);
+        Assert.True(env.Settings.HasGroqKey);
+        Assert.Equal(DictationMode.Shorthand, env.Settings.Persisted.Mode); // existing 2.0 choices kept
     }
 
     [Fact]

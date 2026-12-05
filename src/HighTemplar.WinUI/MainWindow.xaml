@@ -9,7 +9,7 @@
     <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
       <Button x:Name="ToggleButton" Content="Start / stop dictation" Click="OnToggle"/>
       <Button Content="Cancel" Click="OnCancel"/>
-      <TextBlock x:Name="StatusText" VerticalAlignment="Center"/>
+      <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"/>
     </StackPanel>
 
     <StackPanel Grid.Row="1" Spacing="8">

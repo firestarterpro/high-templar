@@ -165,7 +165,7 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
 
     public void ReportStatus(string text) => Status = text;
     public async Task SelectModeAsync(DictationMode mode) { dictation.SelectMode(mode); await RefreshAsync(); Status = $"Mode: {CurrentMode?.Name}"; }
-    public async Task ToggleAsync() { await dictation.ToggleAsync(); await RefreshAsync(); Status = Hud.Label.Length > 0 ? Hud.Label : "Ready"; }
+    public async Task ToggleAsync() { await dictation.ToggleAsync(); await RefreshAsync(); if (Hud.Notice.Length > 0) Status = Hud.Notice; else Status = Hud.Label.Length > 0 ? Hud.Label : "Ready"; } // never overwrite the reason with the generic label
     public async Task CancelAsync() { await dictation.CancelAsync(); await RefreshAsync(); Status = "Cancelled"; }
     public async Task CopyTakeAsync(Guid id, bool raw = false) => Status = await takes.CopyAsync(id, raw);
     public async Task InsertTakeAsync(Guid id, bool raw = false) => Status = await takes.InsertAsync(id, raw);

@@ -130,3 +130,16 @@ Two screenshots were sent in the project thread: the Command Center (Clean mode,
 ## 10. Not done here
 
 No code was changed and nothing was run on Windows. The ranking above is an estimate; the first useful step is to read one Diagnostics view from a failing run, which should confirm or kill H1 to H4 within minutes.
+
+## 11. Addendum: first code fixes (same day, owner agreed the Groq-key lead)
+
+Pushed to the same branch. Cloud-verified only: 334 main + 25 Windows + 5 Speech tests pass. **The WinUI project and the Win32 changes were not compiled or run here; they need the Windows check below.**
+
+| Hypothesis | Change | Where |
+|---|---|---|
+| H1 no key | One-time read-only prototype migration at startup (`PrototypeStateMigrator`, never touches the original file, leaves a marker). New masked **Groq key** box in Settings, saved only through DPAPI (`ProtectedSettingsStore.SetGroqKey`, blank refused, never read back or logged). A "No Groq key" notice at launch when none is stored and offline is off. | `WinUI/App.xaml.cs`, `SettingsWindow.xaml(.cs)`, `Persistence/Settings.cs` |
+| Silent failure | `TakeNotices` gives one sentence per outcome (missing key, bad key, rate limit, no network, no speech, too short, held for each target reason, unconfirmed paste). The Command Center status and the HUD ("Needs attention", 8 s) show it. Sessions that end with no take (no speech, idle stop, lost mic) are explained too. | `ViewModels/TakeNotices.cs`, `ViewModels.cs`, `DictationService` events |
+| H3 stale list | The list reloads whenever a take finishes (`TakeFinished` event), not only on clicks. | `CommandCenterViewModel.OnTakeFinishedAsync` |
+| H2 wrong target | If High Templar is in front at start (button, palette, hotkey with the Command Center up) the destination is the first real window behind it (`TargetPicker`, pure and tested). At insertion, if High Templar has focus again, focus is handed back to the captured window before pasting. UIA evidence is only read when the window is actually in front. | `Windows/TargetPicker.cs`, `WinTargetService.cs`, `Native.cs` |
+
+**Not changed** (still open): H4 mic level logging, H5 `SendInput` return check and pre-paste wait, the extra diagnostics fields in section 5, and a real-Notepad insertion probe (acceptance 7).

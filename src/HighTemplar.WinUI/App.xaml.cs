@@ -64,6 +64,17 @@ public partial class App : Microsoft.UI.Xaml.Application
         services.AddSingleton<TrayViewModel>();
         Services = services.BuildServiceProvider();
 
+        // One-time, read-only import of the prototype's protected state (key, history, preferences). It never touches the original file,
+        // never overwrites existing 2.0 state, and leaves a marker so it runs once. A failure only produces a message.
+        string startupNotice = "";
+        try
+        {
+            var report = await Services.GetRequiredService<PrototypeStateMigrator>().MigrateAsync(
+                Services.GetRequiredService<ProtectedSettingsStore>(), Services.GetRequiredService<ProtectedTranscriptStore>());
+            if (report.Status == MigrationStatus.SourceUnreadable) startupNotice = report.Message;
+        }
+        catch (Exception e) { startupNotice = $"Could not import the old settings ({e.GetType().Name})."; }
+
         var vm = Services.GetRequiredService<CommandCenterViewModel>();
         var settings = Services.GetRequiredService<ISettingsSource>();
         var trayVm = Services.GetRequiredService<TrayViewModel>();
@@ -73,6 +84,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         vm.Attach();
         main.Activate();
         await vm.RefreshAsync();
+        var persisted = Services.GetRequiredService<ProtectedSettingsStore>();
+        if (!persisted.HasGroqKey && !persisted.Persisted.UseOffline)
+            vm.ShowNotice("No Groq key is set. Open Settings, paste your key and Save, or dictation cannot transcribe.");
+        else if (startupNotice.Length > 0) vm.ShowNotice(startupNotice);
 
         // Close-to-tray: the X hides the Command Center; only the tray's Quit exits.
         main.AppWindow.Closing += (_, e) =>

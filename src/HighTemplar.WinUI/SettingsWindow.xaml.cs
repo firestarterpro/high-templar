@@ -1,11 +1,13 @@
 using HighTemplar.Engine;
+using HighTemplar.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using HighTemplar.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace HighTemplar.WinUI;
 
-/// <summary>Settings page. Validation and saving are in <see cref="SettingsViewModel"/> (unit tested). API keys are not shown here.</summary>
+/// <summary>Settings page. Validation and saving are in <see cref="SettingsViewModel"/> (unit tested). The Groq key box writes straight to the DPAPI store and never reads the key back.</summary>
 public sealed partial class SettingsWindow : Window
 {
     readonly SettingsViewModel vm;
@@ -30,7 +32,20 @@ public sealed partial class SettingsWindow : Window
         StyleBox.SelectedItem = vm.Style; ClipboardBoxPolicy.SelectedItem = vm.ClipboardPolicy;
         AutoModeSwitch.IsOn = vm.AutoMode; OfflineSwitch.IsOn = vm.UseOffline; SoundsSwitch.IsOn = vm.Sounds;
         MessageText.Text = ""; ErrorText.Text = "";
+        ShowKeyState();
         loading = false;
+    }
+
+    static ProtectedSettingsStore Store => App.Services.GetRequiredService<ProtectedSettingsStore>();
+
+    void ShowKeyState() => KeyState.Text = Store.HasGroqKey ? "A key is saved. Paste a new one to replace it." : "No key is saved. Dictation cannot transcribe until you add one (or turn on offline transcription).";
+
+    void OnSaveKey(object s, RoutedEventArgs e)
+    {
+        bool saved = Store.SetGroqKey(KeyBox.Password);
+        KeyBox.Password = "";
+        ShowKeyState();
+        MessageText.Text = saved ? "Key saved." : "Paste a key first.";
     }
 
     static int Int(double v) => double.IsNaN(v) ? -1 : (int)Math.Round(v); // NaN (empty box) fails validation instead of saving 0

@@ -57,6 +57,18 @@ public sealed class ProtectedSettingsStore(ProtectedFile file) : ISettingsSource
     bool IProviderSettings.UseOffline => Persisted.UseOffline;
     void ISettingsWriter.SetMode(DictationMode mode) => Update(p => p with { Mode = mode });
 
+    /// <summary>True when a provider key is stored. Never exposes the key itself.</summary>
+    public bool HasGroqKey => !string.IsNullOrWhiteSpace(Persisted.GroqApiKey);
+
+    /// <summary>Stores the key inside the DPAPI-protected settings file only. An empty value is refused so a blank box cannot erase a key.</summary>
+    public bool SetGroqKey(string? key)
+    {
+        string trimmed = (key ?? "").Trim();
+        if (trimmed.Length == 0) return false;
+        Update(p => p with { GroqApiKey = trimmed });
+        return true;
+    }
+
     public PersistedSettings Update(Func<PersistedSettings, PersistedSettings> change)
     {
         lock (gate)

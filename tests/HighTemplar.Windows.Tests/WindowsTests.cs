@@ -190,3 +190,31 @@ public class WindowClassTests
     public void Window_class_classifies_unlisted_hosts(string cls, TargetClass expected) =>
         Assert.Equal(expected, ControlHeuristics.ClassifyWindow(cls));
 }
+
+public class TargetPickerTests
+{
+    static WindowCandidate W(int handle, int pid, string title = "Doc", string cls = "Notepad", bool visible = true, bool min = false, bool cloaked = false, bool tool = false) =>
+        new(handle, pid, cls, title, visible, min, cloaked, tool);
+
+    [Fact]
+    public void The_app_behind_High_Templar_is_chosen_not_High_Templar_itself()
+    {
+        var picked = TargetPicker.PickPrevious([W(1, 100, "High Templar"), W(2, 100, "HUD"), W(3, 200, "Untitled - Notepad")], ownProcessId: 100);
+        Assert.Equal(3, (int)picked!.Handle);
+    }
+
+    [Fact]
+    public void Invisible_minimized_cloaked_tool_untitled_and_shell_windows_are_skipped()
+    {
+        var picked = TargetPicker.PickPrevious(
+        [
+            W(1, 200, visible: false), W(2, 200, min: true), W(3, 200, cloaked: true), W(4, 200, tool: true), W(5, 200, title: ""),
+            W(6, 200, cls: "Shell_TrayWnd"), W(7, 300, "Real window", "Chrome_WidgetWin_1")
+        ], 100);
+        Assert.Equal(7, (int)picked!.Handle);
+    }
+
+    [Fact]
+    public void Nothing_suitable_gives_null() =>
+        Assert.Null(TargetPicker.PickPrevious([W(1, 100), W(2, 200, visible: false)], 100));
+}

@@ -12,6 +12,10 @@ public sealed class DictationService(DictationCoordinator coordinator, ISettings
     /// <summary>Raised on every dictation state change, on whatever thread caused it. Views marshal to their own thread.</summary>
     public event Action<StateChange> StateChanged { add => coordinator.Machine.Changed += value; remove => coordinator.Machine.Changed -= value; }
 
+    /// <summary>Raised when a take finishes (pasted, held, copied or failed), on a background thread.</summary>
+    public event Action<TakeResult> TakeCompleted { add => coordinator.TakeCompleted += value; remove => coordinator.TakeCompleted -= value; }
+    public event Action<SessionResult> SessionEnded { add => coordinator.SessionEnded += value; remove => coordinator.SessionEnded -= value; }
+
     /// <summary>Tap: starts when idle, stops when a tap/hands-free session runs.</summary>
     public async Task<Result<Guid>> ToggleAsync(Guid? logiCommandId = null, CancellationToken ct = default)
     {

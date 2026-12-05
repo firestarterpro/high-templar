@@ -7,13 +7,49 @@ namespace HighTemplar.Windows;
 /// <summary>Captures and observes the foreground window as <see cref="TargetInfo"/> evidence. Control-level evidence (UIA) is a later refinement.</summary>
 public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated = null, IEnumerable<AppProfile>? profiles = null, IUiaProbe? uia = null) : ITargetService
 {
-    public Task<TargetInfo> CaptureAsync(CancellationToken ct) => Task.FromResult(Read(Native.GetForegroundWindow()));
+    /// <summary>
+    /// The destination is the foreground window, except when that is High Templar itself (the Start button, the palette, or the hotkey
+    /// pressed with the Command Center in front). Then it is the app the user was in just before: the first real window behind ours.
+    /// </summary>
+    public Task<TargetInfo> CaptureAsync(CancellationToken ct)
+    {
+        nint front = Native.GetForegroundWindow();
+        if (front != 0 && OwnerPid(front) == ownProcessId && PreviousApp(front) is { } before) return Task.FromResult(Read(before));
+        return Task.FromResult(Read(front));
+    }
 
-    public Task<TargetInfo> ObserveAsync(TargetInfo captured, CancellationToken ct)
+    /// <summary>
+    /// Observes the current foreground. If High Templar has focus (for example the user pressed Stop on its button) and the captured
+    /// destination still exists, focus is handed back to it first, so the paste goes where the user was working.
+    /// </summary>
+    public async Task<TargetInfo> ObserveAsync(TargetInfo captured, CancellationToken ct)
     {
         bool exists = captured.WindowHandle != 0 && Native.IsWindow((nint)captured.WindowHandle);
+        nint front = Native.GetForegroundWindow();
+        if (exists && !captured.IsHighTemplar && front != (nint)captured.WindowHandle && OwnerPid(front) == ownProcessId)
+        {
+            Native.SetForegroundWindow((nint)captured.WindowHandle);
+            for (int i = 0; i < 20 && Native.GetForegroundWindow() != (nint)captured.WindowHandle; i++) await Task.Delay(25, ct);
+            await Task.Delay(60, ct); // let the target restore its focused control before keys are sent
+        }
         var now = Read(Native.GetForegroundWindow());
-        return Task.FromResult(exists ? now : now with { WindowExists = false });
+        return exists ? now : now with { WindowExists = false };
+    }
+
+    static uint OwnerPid(nint hwnd) { Native.GetWindowThreadProcessId(hwnd, out uint pid); return pid; }
+
+    nint? PreviousApp(nint front)
+    {
+        var all = new List<WindowCandidate>();
+        for (nint w = front, n = 0; w != 0 && n < 200; w = Native.GetWindow(w, Native.GwHwndNext), n++)
+        {
+            Native.GetWindowThreadProcessId(w, out uint pid);
+            long ex = (long)Native.GetWindowLongPtr(w, Native.GwlExStyle);
+            Native.DwmGetWindowAttribute(w, Native.DwmaCloaked, out int cloaked, 4);
+            all.Add(new(w, (int)pid, TopClass(w), Title(w), Native.IsWindowVisible(w), Native.IsIconic(w), cloaked != 0, (ex & Native.WsExToolWindow) != 0));
+        }
+        var pick = TargetPicker.PickPrevious(all, ownProcessId);
+        return pick is null ? null : pick.Handle;
     }
 
     TargetInfo Read(nint hwnd)
@@ -24,7 +60,8 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
         var profile = AppProfiles.Find(name, profiles);
         var (control, isPassword) = FocusedControl(hwnd);
-        var ev = pid == ownProcessId ? null : uia?.ReadFocused();
+        // UIA reads the system-wide focused element, which is only this window's when it is in front.
+        var ev = pid == ownProcessId || hwnd != Native.GetForegroundWindow() ? null : uia?.ReadFocused();
         return new()
         {
             WindowHandle = hwnd,

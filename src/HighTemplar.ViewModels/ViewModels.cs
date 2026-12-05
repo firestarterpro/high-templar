@@ -26,6 +26,10 @@ public interface IDictationControl
     DictationState State { get; }
     /// <summary>Raised when dictation changes state (hold release, silence stop, failure). Optional: sources without it rely on explicit refreshes.</summary>
     event Action? StateChanged { add { } remove { } }
+    /// <summary>Raised on whatever thread finished a take, whether it was pasted, held or failed.</summary>
+    event Action<TakeResult>? TakeFinished { add { } remove { } }
+    /// <summary>Raised when a session ends. Used to explain sessions that produced no take.</summary>
+    event Action<SessionResult>? SessionFinished { add { } remove { } }
     IReadOnlyList<ModeInfo> ListModes();
     void SelectMode(DictationMode mode);
     Task ToggleAsync();
@@ -43,10 +47,14 @@ public sealed class DictationControlAdapter : IDictationControl
 {
     readonly DictationService service;
     public event Action? StateChanged;
+    public event Action<TakeResult>? TakeFinished;
+    public event Action<SessionResult>? SessionFinished;
     public DictationControlAdapter(DictationService service)
     {
         this.service = service;
         service.StateChanged += _ => StateChanged?.Invoke();
+        service.TakeCompleted += t => TakeFinished?.Invoke(t);
+        service.SessionEnded += r => SessionFinished?.Invoke(r);
     }
     public DictationState State => service.State;
     public IReadOnlyList<ModeInfo> ListModes() => service.ListModes();
@@ -70,8 +78,11 @@ public sealed class HudViewModel : ObservableBase
 {
     DictationState state;
     public DictationState State { get => state; set { if (Set(ref state, value)) { Raise(nameof(Label)); Raise(nameof(IsVisible)); } } }
-    public bool IsVisible => state is not DictationState.Idle;
-    public string Label => state switch
+    string notice = "";
+    /// <summary>A short-lived problem or result that stays visible after the state returns to Idle, so a failure is never silent.</summary>
+    public string Notice { get => notice; set { if (Set(ref notice, value ?? "")) { Raise(nameof(Label)); Raise(nameof(IsVisible)); } } }
+    public bool IsVisible => state is not DictationState.Idle || notice.Length > 0;
+    public string Label => notice.Length > 0 && state is DictationState.Idle or DictationState.Completed or DictationState.Failed ? "Needs attention" : state switch
     {
         DictationState.Arming => "Getting ready",
         DictationState.Listening or DictationState.Segmenting => "Listening",
@@ -120,7 +131,37 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
     }
 
     /// <summary>Follows dictation state changes that no button caused (hold release, silence stop) so the HUD stays truthful. Call once from the host.</summary>
-    public void Attach() => dictation.StateChanged += () => Hud.State = dictation.State;
+    public void Attach()
+    {
+        dictation.StateChanged += () => Hud.State = dictation.State;
+        dictation.TakeFinished += take => _ = OnTakeFinishedAsync(take);
+        dictation.SessionFinished += session => { if (TakeNotices.Describe(session) is { } text) ShowNotice(text); };
+    }
+
+    /// <summary>How long the HUD keeps a notice. Tests shorten it.</summary>
+    public TimeSpan NoticeDuration { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>Shows a message on the status line and the HUD. The status line keeps it until something else replaces it.</summary>
+    public void ShowNotice(string text)
+    {
+        Status = text;
+        Hud.Notice = text;
+        _ = ClearNoticeLaterAsync(text);
+    }
+
+    async Task ClearNoticeLaterAsync(string text)
+    {
+        try { await Task.Delay(NoticeDuration); } catch { return; }
+        if (Hud.Notice == text) Hud.Notice = "";
+    }
+
+    /// <summary>A take finished on its own (silence stop, hold release, hands-free): reload the list and say what happened.</summary>
+    public async Task OnTakeFinishedAsync(TakeResult take)
+    {
+        try { await RefreshAsync(); } catch { /* the list is best effort; the message below still matters */ }
+        if (TakeNotices.Describe(take) is { } text) ShowNotice(text);
+        else Status = "Pasted";
+    }
 
     public void ReportStatus(string text) => Status = text;
     public async Task SelectModeAsync(DictationMode mode) { dictation.SelectMode(mode); await RefreshAsync(); Status = $"Mode: {CurrentMode?.Name}"; }

@@ -189,10 +189,14 @@ public class Pass2EngineCapsTests
     // ---- M3-a: the documented usage view is exactly what the host emits ----
 
     [Fact]
-    public void The_usage_snapshot_has_only_daily_caps_and_no_per_minute_member()
+    public void The_usage_caps_are_the_daily_caps_plus_the_owners_provider_limits_of_2026_12_05()
     {
+        // Updated by the owner's 2026-12-05 decision: per-minute and per-hour limits for the calls High Templar itself makes now exist (UsageCaps).
+        // The surface-facing UsageSnapshot is unchanged: it still carries daily fractions only.
         var names = typeof(UsageCaps).GetProperties().Select(p => p.Name).ToHashSet();
-        Assert.True(names.SetEquals(new[] { "TextTokensPerDay", "TextRequestsPerDay", "AudioSecondsPerDay", "ClipboardTokenCap", "WarnFraction" }));
+        Assert.True(names.SetEquals(new[] { "TextTokensPerDay", "TextRequestsPerDay", "AudioSecondsPerDay", "ClipboardTokenCap", "WarnFraction",
+            "SpeechRequestsPerMinute", "SpeechRequestsPerDay", "SpeechAudioSecondsPerHour", "TextRequestsPerMinute", "TextTokensPerMinute" }));
+        Assert.DoesNotContain(typeof(UsageSnapshot).GetProperties(), p => p.Name.Contains("PerMinute") || p.Name.Contains("PerHour"));
     }
 }
 

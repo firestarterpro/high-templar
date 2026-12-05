@@ -375,7 +375,14 @@ public sealed class DictationCoordinator
                 }
                 else
                 {
-                    stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                    // Each attempt is admitted against the per-minute, per-hour and per-day provider limits first (waiting a few seconds for a slot
+                    // when that is enough); a full window fails the attempt locally, with no provider call, and takes the offline path below.
+                    double audioSeconds = segment.DurationMs / 1000.0;
+                    stt = await retry.ExecuteAsync(async c =>
+                    {
+                        if (cloud) await ProviderLimiting.AdmitSpeechOrThrowAsync(meter, audioSeconds, cfg.Caps, c);
+                        return await transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c);
+                    }, ct);
                     // Only a successful cloud call is usage: a failed or rate-limited attempt returned no audio minutes, and an offline
                     // transcription never touches the cloud cap. The rate-limit hit is still counted so the owner can see it.
                     bool rateLimited = stt.Reason == ReasonCode.ProviderRateLimited;
@@ -383,7 +390,7 @@ public sealed class DictationCoordinator
                         meter.RecordSpeech(stt.Ok ? 1 : 0, stt.Ok ? segment.DurationMs / 1000.0 : 0, rateLimited);
                     // Offline fallback: only when the cloud is rate limited or unreachable, never in parallel with it.
                     if (!stt.Ok && offline is { IsAvailable: true } && cloud
-                        && stt.Reason is ReasonCode.ProviderRateLimited or ReasonCode.ProviderTimeout or ReasonCode.ProviderUnavailable or ReasonCode.ProviderNetwork)
+                        && stt.Reason is ReasonCode.ProviderRateLimited or ReasonCode.ProviderLimitReached or ReasonCode.ProviderTimeout or ReasonCode.ProviderUnavailable or ReasonCode.ProviderNetwork)
                     {
                         var cloudReason = stt.Reason;
                         int cloudRetries = stt.Retries;

@@ -47,13 +47,23 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
         }
         var pack = ContextPackBuilder.Build(spec, hits, r.Settings.StandingRules, r.Target, clip, r.Settings.Caps.ClipboardTokenCap);
 
-        var call = await retry.ExecuteAsync(c => transformer.TransformAsync(prepared, mode, r.Settings.VocabularyHints, pack, c), ct);
+        // Admission before each call: the estimate (the prompt plus a reply about as long as the text) is counted against the minute window now.
+        // A full window that does not free within the wait bound skips the call, so the raw text is held or inserted by the usual mode rules.
+        long inputEstimate = Text.Tokens(prepared) + pack.EstimatedTokens + 180;
+        long admitTokens = inputEstimate + Text.Tokens(prepared);
+        bool called = false;
+        var call = await retry.ExecuteAsync(async c =>
+        {
+            await ProviderLimiting.AdmitTextOrThrowAsync(meter, admitTokens, r.Settings.Caps, c);
+            called = true;
+            return await transformer.TransformAsync(prepared, mode, r.Settings.VocabularyHints, pack, c);
+        }, ct);
         // Only a successful call is usage; a failed or rate-limited attempt is not billed as a request or as tokens. The rate-limit hit still counts.
         bool rateLimited = call.Reason == ReasonCode.ProviderRateLimited;
         if (call.Ok || rateLimited)
-            meter.RecordText(call.Ok ? 1 : 0, call.Ok ? Text.Tokens(prepared) + pack.EstimatedTokens + 180 : 0, call.Ok ? Text.Tokens(call.Value) : 0, rateLimited);
+            meter.RecordText(call.Ok ? 1 : 0, call.Ok ? inputEstimate : 0, call.Ok ? Text.Tokens(call.Value) : 0, rateLimited);
         if (!call.Ok)
-            return new(TransformOutcome.Failed, null, call.Reason, call.Retries, transformer.Id, mode, pack);
+            return new(TransformOutcome.Failed, null, call.Reason, call.Retries, called ? transformer.Id : ProviderId.None, mode, pack);
         string output = call.Value!.Trim();
         if (!TextHygiene.IsInsertable(output))
             return new(TransformOutcome.Failed, null, ReasonCode.TransformFailed, call.Retries, transformer.Id, mode, pack);

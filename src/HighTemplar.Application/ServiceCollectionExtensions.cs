@@ -47,5 +47,9 @@ public static class ServiceCollectionExtensions
     /// <summary>Pooled connections are recycled at least every two minutes. Public so the composition test can check it.</summary>
     public static readonly TimeSpan HandlerConnectionLifetime = TimeSpan.FromMinutes(2);
 
-    static HttpMessageHandler CreateLongLivedHandler() => new SocketsHttpHandler { PooledConnectionLifetime = HandlerConnectionLifetime };
+    /// <summary>
+    /// UseCookies is off because IHttpClientFactory's own default handler has it off and a bare SocketsHttpHandler turns it on: with the
+    /// providers held for the whole process, a Set-Cookie from the API host or its CDN would otherwise be kept and replayed on every request.
+    /// </summary>
+    static HttpMessageHandler CreateLongLivedHandler() => new SocketsHttpHandler { PooledConnectionLifetime = HandlerConnectionLifetime, UseCookies = false };
 }

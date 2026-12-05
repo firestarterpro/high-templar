@@ -88,7 +88,8 @@ public sealed class HudViewModel : ObservableBase
     /// <summary>A short-lived problem or result that stays visible after the state returns to Idle, so a failure is never silent.</summary>
     public string Notice { get => notice; set { if (Set(ref notice, value ?? "")) { Raise(nameof(Label)); Raise(nameof(Detail)); Raise(nameof(IsVisible)); } } }
     public bool IsVisible => state is not DictationState.Idle || notice.Length > 0;
-    bool ShowsNotice => notice.Length > 0 && state is DictationState.Idle or DictationState.Completed or DictationState.Failed;
+    /// <summary>True when the notice is on screen: there is one, and the HUD is in a resting state (an active state shows its own label instead).</summary>
+    public bool ShowsNotice => notice.Length > 0 && (state is DictationState.Idle or DictationState.Completed or DictationState.Failed);
     /// <summary>The reason behind a "Needs attention" headline (the notice text). Empty while an active state is shown, so the HUD never mixes the two.</summary>
     public string Detail => ShowsNotice ? notice : "";
     public string Label => ShowsNotice ? "Needs attention" : state switch
@@ -133,26 +134,56 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
     ModeInfo? current;
     public ModeInfo? CurrentMode { get => current; private set => Set(ref current, value); }
 
-    Action<Action>? post;
+    Func<Action, bool>? post;
     bool attached;
     int refreshStarted;   // read and written from any thread
     int refreshApplied;   // only touched inside the UI-side apply step
+    int noticeSeq;        // UI side only: which notice is current
+    int noticeArmed = -1; // UI side only: the notice whose clear timer is running
 
-    /// <summary>Runs <paramref name="work"/> on the UI side. With no marshaller attached (unit tests) it runs inline.</summary>
-    void Post(Action work) { var p = post; if (p is null) work(); else p(work); }
+    /// <summary>
+    /// Raised when work that nobody awaits (a take-finished handler, work run inline after the marshaller refused it) throws, so the host can
+    /// log it. Subscriber exceptions are swallowed. May be raised on any thread.
+    /// </summary>
+    public event Action<Exception>? Faulted;
+
+    void ReportFault(Exception e) { try { Faulted?.Invoke(e); } catch (Exception) { } }
+
+    /// <summary>Watches a fire-and-forget task so a fault is reported through <see cref="Faulted"/> instead of vanishing unobserved.</summary>
+    void Track(Task task) => task.ContinueWith(t => ReportFault(t.Exception!.GetBaseException()), CancellationToken.None,
+        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> on the UI side. With no marshaller attached (unit tests) it runs inline. When the marshaller refuses the
+    /// item (the dispatcher queue is shutting down) or throws, the work runs inline on the calling thread instead, so nothing waiting on it hangs.
+    /// </summary>
+    void Dispatch(Action work)
+    {
+        var p = post;
+        if (p is null) { work(); return; }
+        bool accepted;
+        try { accepted = p(work); } catch (Exception) { accepted = false; }
+        if (accepted) return;
+        try { work(); } catch (Exception e) { ReportFault(e); }
+    }
+
+    void Post(Action work) => Dispatch(work);
 
     /// <summary>Like <see cref="Post"/>, but completes once the work has run (or faulted with its exception).</summary>
     Task OnUiAsync(Action work)
     {
-        var p = post;
-        if (p is null) { work(); return Task.CompletedTask; }
+        if (post is null) { work(); return Task.CompletedTask; }
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        p(() => { try { work(); done.SetResult(); } catch (Exception e) { done.SetException(e); } });
+        Dispatch(() => { try { work(); done.SetResult(); } catch (Exception e) { done.SetException(e); } });
         return done.Task;
     }
 
     /// <summary>A marshaller that posts to a captured <see cref="SynchronizationContext"/>.</summary>
     public static Action<Action> PostTo(SynchronizationContext context) => work => context.Post(_ => work(), null);
+
+    /// <summary>Shown when the settings file cannot be read (damaged, or protected for another Windows account).</summary>
+    public static string SettingsUnreadableNotice(string failureType) =>
+        $"Your settings could not be read ({failureType}), so dictation may not start. Open Settings to enter them again.";
 
     /// <summary>
     /// Reloads modes, takes, usage and the HUD state. All reads happen first; the result is applied in one synchronous step on the UI side,
@@ -161,22 +192,41 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
     public async Task RefreshAsync()
     {
         int generation = Interlocked.Increment(ref refreshStarted);
-        var modes = dictation.ListModes();
+        // Modes and usage read the settings file. An unreadable file must not abort the refresh (the tray and Quit have to keep working):
+        // what could be read is applied and the problem is shown as a notice.
+        IReadOnlyList<ModeInfo>? modes = null;
+        string? settingsFailure = null;
+        try { modes = dictation.ListModes(); } catch (Exception e) { settingsFailure = e.GetType().Name; }
         IReadOnlyList<TranscriptSummary>? list = null;
         Exception? listFailure = null;
         try { list = await takes.ListAsync(); } catch (Exception e) { listFailure = e; }
-        var usage = meter.Snapshot(settings.Current.Caps);
+        UsageSnapshot? usage = null;
+        try { usage = meter.Snapshot(settings.Current.Caps); } catch (Exception e) { settingsFailure ??= e.GetType().Name; }
         await OnUiAsync(() =>
         {
             if (generation <= refreshApplied) return;
             refreshApplied = generation;
-            CollectionSync.Sync(Modes, modes, m => m.Mode, ModeEquals);
-            CurrentMode = Modes.FirstOrDefault(m => m.IsCurrent);
+            if (modes is not null)
+            {
+                CollectionSync.Sync(Modes, modes, m => m.Mode, ModeEquals);
+                CurrentMode = Modes.FirstOrDefault(m => m.IsCurrent);
+            }
             if (list is not null) CollectionSync.Sync(Takes, list, t => t.Id, EqualityComparer<TranscriptSummary>.Default.Equals);
-            Usage.Update(usage);
-            Hud.State = dictation.State;
+            if (usage is { } snapshot) Usage.Update(snapshot);
+            SetHudState(dictation.State);
+            if (settingsFailure is not null) ShowNoticeNow(SettingsUnreadableNotice(settingsFailure));
         });
         if (listFailure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(listFailure).Throw();
+    }
+
+    /// <summary>
+    /// The first refresh at launch. A failure to list the takes becomes a notice instead of an exception, so the rest of startup (tray,
+    /// hotkeys, Quit) still comes up.
+    /// </summary>
+    public async Task RefreshForStartupAsync()
+    {
+        try { await RefreshAsync(); }
+        catch (Exception e) { ShowNotice($"The list of takes could not be loaded ({e.GetType().Name})."); }
     }
 
     static bool ModeEquals(ModeInfo a, ModeInfo b) => a.Mode == b.Mode && a.Name == b.Name && a.Tier == b.Tier && a.Slot == b.Slot
@@ -189,16 +239,29 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
     /// </summary>
     public void Attach(Action<Action>? marshal = null)
     {
+        if (marshal is null) AttachDispatcher(null);
+        else AttachDispatcher(work => { marshal(work); return true; });
+    }
+
+    /// <summary>
+    /// Like <see cref="Attach"/>, for a marshaller that reports whether it accepted the item (a WinUI DispatcherQueue.TryEnqueue). A refused
+    /// item is run inline, so a caller awaiting it never hangs on a dispatcher that is shutting down.
+    /// </summary>
+    public void AttachDispatcher(Func<Action, bool>? tryPost)
+    {
         if (attached) return;
         attached = true;
-        post = marshal;
-        dictation.StateChanged += () => Post(() => Hud.State = dictation.State);
-        dictation.TakeFinished += take => Post(() => _ = OnTakeFinishedAsync(take));
+        post = tryPost;
+        dictation.StateChanged += () => Post(() => SetHudState(dictation.State));
+        dictation.TakeFinished += take => Post(() => Track(OnTakeFinishedAsync(take)));
         dictation.SessionFinished += session => Post(() => { if (TakeNotices.Describe(session) is { } text) ShowNoticeNow(text); });
     }
 
-    /// <summary>How long the HUD keeps a notice. Tests shorten it.</summary>
+    /// <summary>How long the HUD shows a notice, counted from when it is first on screen (not from when it was raised). Tests shorten it.</summary>
     public TimeSpan NoticeDuration { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>The wait behind <see cref="NoticeDuration"/>. A seam so tests can release the clear step by hand.</summary>
+    public Func<TimeSpan, Task> NoticeDelay { get; set; } = Task.Delay;
 
     /// <summary>Shows a message on the status line and the HUD. The status line keeps it until something else replaces it. Safe from any thread.</summary>
     public void ShowNotice(string text) => Post(() => ShowNoticeNow(text));
@@ -206,14 +269,37 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
     void ShowNoticeNow(string text)
     {
         Status = text;
+        noticeSeq++;
         Hud.Notice = text;
-        _ = ClearNoticeLaterAsync(text);
+        ArmNoticeTimer();
     }
 
-    async Task ClearNoticeLaterAsync(string text)
+    void SetHudState(DictationState state)
     {
-        try { await Task.Delay(NoticeDuration); } catch { return; }
-        Post(() => { if (Hud.Notice == text) Hud.Notice = ""; });
+        Hud.State = state;
+        ArmNoticeTimer();
+    }
+
+    /// <summary>
+    /// Starts the clear timer once the notice is actually displayable. A notice raised mid-session (a microphone fallback during Arming) is
+    /// hidden by the active label, so its time only starts when the HUD returns to a resting state.
+    /// </summary>
+    void ArmNoticeTimer()
+    {
+        if (!Hud.ShowsNotice || noticeArmed == noticeSeq) return;
+        noticeArmed = noticeSeq;
+        _ = ClearNoticeLaterAsync(Hud.Notice, noticeSeq);
+    }
+
+    async Task ClearNoticeLaterAsync(string text, int seq)
+    {
+        try { await NoticeDelay(NoticeDuration); } catch (Exception) { return; }
+        Post(() =>
+        {
+            if (noticeSeq != seq || Hud.Notice != text) return;       // replaced by a newer notice, which has its own timer
+            if (!Hud.ShowsNotice) { noticeArmed = -1; return; }       // the HUD went active meanwhile: wait for the next resting state
+            Hud.Notice = "";
+        });
     }
 
     /// <summary>Says why a start was refused (no microphone, already running). Safe from any thread; shows nothing for a plain cancel.</summary>

@@ -176,3 +176,7 @@ Consolidated evidence report (`2026-12-05-consolidated-evidence-report.md`), the
 - **Storage Index and the project registry** stay context sources. High Templar keeps no copies of them.
 - **Dark Swarm is never on the Start, Speak, Transcribe, Transform, Insert path.** Later, High Templar may ask it for context through a bounded interface instead of growing its own context subsystem.
 - **Protected takes, secrets and credentials are never sent through hosted NIM** (or any hosted provider).
+
+
+## Sibling repo check (2026-12-05, before the native UI build)
+Science Facility and Evolution Chamber reviewed read-only; neither affects the UI build or the Dark Swarm boundary. Route unchanged: Opus 5.5 Medium builds the native Psionic UI from a1b25cc -> Sonnet 5.5 cleanup -> fresh AGY UI review -> Fable optional -> physical acceptance -> merge, no auto-merge. Feature head 713948c, Logi PR 14 still draft. See `2026-12-05-sibling-repo-check-before-ui-build.md`.

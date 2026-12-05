@@ -21,6 +21,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     RecoveryWindow? recovery;
     DiagnosticsWindow? diagnostics;
     GlobalHotkey? toggleKey, paletteKey, f9Key;
+    SpaceStopHook? spaceStop;
     HoldToTalkController? hold;
     TrayIcon? tray;
     SurfacePipeServer? surface;
@@ -117,6 +118,15 @@ public partial class App : Microsoft.UI.Xaml.Application
         var trayVm = Services.GetRequiredService<TrayViewModel>();
         main = new MainWindow(vm);
         hud = new HudWindow(vm.Hud);
+        var settingsStore = Services.GetRequiredService<ProtectedSettingsStore>();
+        hud.Enabled = () => { try { return settingsStore.Persisted.ShowFloatingStatus; } catch (Exception) { return false; } };
+        try
+        {
+            main.BindOptions(settingsStore.Persisted.CopyToClipboard, settingsStore.Persisted.ShowFloatingStatus,
+                on => { try { settingsStore.Update(p => p with { CopyToClipboard = on }); } catch (Exception) { vm.ReportStatus("Could not save the clipboard choice."); } },
+                on => { try { settingsStore.Update(p => p with { ShowFloatingStatus = on }); hud.Refresh(); } catch (Exception) { vm.ReportStatus("Could not save the pop-up choice."); } });
+        }
+        catch (Exception) { }
         cues = new CuePlayer(Path.Combine(AppContext.BaseDirectory, "Assets"));
         // Engine events arrive on pool threads; the view model posts them to this UI queue before touching anything. TryEnqueue's answer is
         // returned: when the queue refuses an item the view model runs it inline, so nothing awaiting a UI step hangs.
@@ -158,6 +168,19 @@ public partial class App : Microsoft.UI.Xaml.Application
                 }
                 catch (Exception) { /* a cue is a nicety: an unreadable settings file must not become a UI fault on every state change */ }
             });
+        };
+
+        // Spacebar stops the current take and pastes it. The hook exists only while a take is recording, and swallows that Space press.
+        spaceStop = new SpaceStopHook();
+        spaceStop.StopRequested += () => main.DispatcherQueue.TryEnqueue(async () =>
+        {
+            // Only while a take is still recording: a late press must never start a new one.
+            if (vm.Hud.State is DictationState.Listening or DictationState.Segmenting) await vm.ToggleAsync();
+        });
+        Services.GetRequiredService<DictationService>().StateChanged += change =>
+        {
+            if (change.To is DictationState.Listening or DictationState.Segmenting) spaceStop.Arm();
+            else spaceStop.Disarm();
         };
 
         // Ctrl+Alt+Space toggles dictation, Ctrl+Alt+P opens the palette. A taken chord is reported, never silent.
@@ -312,7 +335,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         try
         {
             var held = hold;
-            held?.Dispose(); toggleKey?.Dispose(); f9Key?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
+            held?.Dispose(); spaceStop?.Dispose(); toggleKey?.Dispose(); f9Key?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
             var session = Services is null ? null : new DictationShutdownSession(Services.GetRequiredService<DictationService>());
             // Dispose only queues the hold's stop; wait (bounded) for that and for any start still opening, so the session is stopped once and
             // the services are not disposed under a start or stop that is still running.

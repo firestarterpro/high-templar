@@ -6,10 +6,17 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
-    <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12">
-      <Button x:Name="ToggleButton" Content="Start / stop dictation" Click="OnToggle"/>
-      <Button Content="Cancel" Click="OnCancel"/>
-      <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"/>
+    <StackPanel Grid.ColumnSpan="2" Spacing="12">
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <Button x:Name="ToggleButton" Content="Start / stop dictation" Click="OnToggle"/>
+        <Button Content="Cancel" Click="OnCancel"/>
+        <TextBlock x:Name="StateText" VerticalAlignment="Center" FontWeight="SemiBold" MinWidth="110"/>
+        <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="24">
+        <ToggleSwitch x:Name="CopySwitch" Header="Also copy dictated text to the clipboard" OnContent="On" OffContent="Off (previous clipboard is put back)" Toggled="OnCopySwitch"/>
+        <ToggleSwitch x:Name="HudSwitch" Header="Floating status pop-up" OnContent="On" OffContent="Off (status shows here)" Toggled="OnHudSwitch"/>
+      </StackPanel>
     </StackPanel>
 
     <StackPanel Grid.Row="1" Spacing="8">

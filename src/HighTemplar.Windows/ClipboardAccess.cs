@@ -173,6 +173,17 @@ public sealed class ClipboardAccess
         finally { if (mem != 0) native.Free(mem); } // never opened, or cancelled while waiting
     }
 
+    /// <summary>Empties the clipboard (used to put back a clipboard that was empty before a paste).</summary>
+    public async Task<bool> TryClearAsync(CancellationToken ct = default)
+    {
+        for (int i = 0; i < Attempts; i++)
+        {
+            if (native.Open()) { try { return native.Empty(); } finally { native.Close(); } }
+            if (i < Attempts - 1) await delay(RetryDelay(i), ct).ConfigureAwait(false);
+        }
+        return false;
+    }
+
     /// <summary>Allocates and fills the text block. Returns 0 (with nothing leaked) when allocation, locking or the copy fails.</summary>
     nint PrepareText(string text)
     {

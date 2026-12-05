@@ -18,6 +18,10 @@ public sealed record PersistedSettings
     public bool AutoMode { get; init; } = true;
     public InsertPreference InsertPreference { get; init; } = InsertPreference.InsertRawOnTransformFailure;
     public ClipboardPolicy ClipboardPolicy { get; init; } = ClipboardPolicy.KeepDictatedText;
+    /// <summary>Owner choice (main window toggle): also leave dictated text on the clipboard after inserting. Off by default: the previous clipboard text is put back.</summary>
+    public bool CopyToClipboard { get; init; }
+    /// <summary>Show the floating status pop-up near the top of the screen. Off by default: status lives in the main window.</summary>
+    public bool ShowFloatingStatus { get; init; }
     public string Shortcut { get; init; } = "F9";
     public bool UseOffline { get; init; }
     public string GroqApiKey { get; init; } = "";
@@ -29,11 +33,16 @@ public sealed record PersistedSettings
     public UsageCaps Caps { get; init; } = new();
     public List<StandingRule> StandingRules { get; init; } = [];
 
+    /// <summary>The policy the pipeline uses: copy-only stays copy-only; otherwise the toggle decides between keeping the dictated text and restoring the previous clipboard text.</summary>
+    public ClipboardPolicy EffectiveClipboardPolicy =>
+        ClipboardPolicy == ClipboardPolicy.CopyOnly ? ClipboardPolicy.CopyOnly
+        : CopyToClipboard ? ClipboardPolicy.KeepDictatedText : ClipboardPolicy.PreservePreviousText;
+
     public DictationSettings ToDictationSettings() => new()
     {
         Style = Style, SilenceStop = SilenceStop, PauseMs = PauseMs, HardEndMs = HardEndMs, IdleStopMs = IdleStopMs,
         Sensitivity = Sensitivity, InputDevice = InputDevice, Mode = Mode, AutoMode = AutoMode,
-        InsertPreference = InsertPreference, ClipboardPolicy = ClipboardPolicy, Caps = Caps, StandingRules = StandingRules,
+        InsertPreference = InsertPreference, ClipboardPolicy = EffectiveClipboardPolicy, Caps = Caps, StandingRules = StandingRules,
         VocabularyHints = Preferences.Where(p => p.Kind == PreferenceKind.Vocabulary && p.Active).Select(p => p.Value).Distinct().Take(12).ToList()
     };
 }

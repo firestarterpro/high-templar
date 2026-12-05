@@ -7,7 +7,7 @@
   "activeProtected": false,
   "target": "notepad",
   "provider": "Groq",
-  "clipboardPolicy": "KeepDictatedText",
+  "clipboardPolicy": "PreservePreviousText",
   "lastInsertion": "NotAttempted",
   "failureReason": null,
   "privacyBlank": false

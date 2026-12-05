@@ -26,6 +26,10 @@ public sealed partial class HudWindow : Window
         vm.PropertyChanged += (_, _) => DispatcherQueue.TryEnqueue(Apply);
     }
 
+    /// <summary>The floating pop-up is off unless the owner turns it on (the status shows in the main window instead).</summary>
+    public Func<bool> Enabled { get; set; } = () => false;
+    public void Refresh() => DispatcherQueue.TryEnqueue(Apply);
+
     void Apply()
     {
         bool attention = vm.Detail.Length > 0 && vm.State is DictationState.Idle or DictationState.Completed or DictationState.Failed;
@@ -34,7 +38,7 @@ public sealed partial class HudWindow : Window
         LabelText.Text = vm.Label;
         DetailText.Text = vm.Detail;
         DetailText.Visibility = vm.Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (vm.IsVisible) { Place(); AppWindow.Show(false); } // Show(false) does not activate the window
+        if (vm.IsVisible && Enabled()) { Place(); AppWindow.Show(false); } // Show(false) does not activate the window
         else AppWindow.Hide();
     }
 

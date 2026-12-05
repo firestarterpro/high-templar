@@ -20,6 +20,8 @@ public sealed record SegmenterOptions
     public int HardLimitGraceMs { get; init; } = 10000;
     public int OverlapMs { get; init; } = 400;
     public int PreRollMs { get; init; } = 300;
+    /// <summary>Trailing silence kept on a pause cut.</summary>
+    public int TailMs { get; init; } = 300;
     public int Sensitivity { get; init; } = 88;
     /// <summary>False for hold-to-talk and manual tap: the take ends when the user stops it.</summary>
     public bool CutOnPause { get; init; } = true;
@@ -118,11 +120,22 @@ public sealed class SpeechSegmenter(SegmenterOptions options)
     {
         var emitted = buffer.GetRange(0, count);
         var rest = buffer.GetRange(count, buffer.Count - count);
-        // Pre-roll (and overlap for forced cuts) keeps the next segment from starting mid-word.
+        // A pause cut ends in a long run of silence: keep only a short tail so providers are not sent seconds of nothing.
+        if (cause == SegmentCause.Pause)
+        {
+            int lastVoiced = emitted.FindLastIndex(e => e.Voiced);
+            if (lastVoiced >= 0)
+            {
+                int tailFrames = Math.Max(1, o.TailMs / emitted[lastVoiced].Frame.DurationMs), keep = Math.Min(emitted.Count, lastVoiced + 1 + tailFrames);
+                emitted = emitted.GetRange(0, keep);
+            }
+        }
+        // Next segment starts with pre-roll: quiet audio only (so no word is repeated), or a deliberate overlap for forced cuts.
         int carryMs = cause == SegmentCause.HardLimitForced ? overlapMs : o.PreRollMs;
         var carry = new List<Entry>();
         int taken = 0;
-        for (int i = emitted.Count - 1; i >= 0 && taken < carryMs; i--) { carry.Insert(0, emitted[i]); taken += emitted[i].Frame.DurationMs; }
+        for (int i = emitted.Count - 1; i >= 0 && taken < carryMs && (cause == SegmentCause.HardLimitForced || !emitted[i].Voiced); i--)
+        { carry.Insert(0, emitted[i]); taken += emitted[i].Frame.DurationMs; }
         carry.AddRange(rest);
         buffer = carry;
 

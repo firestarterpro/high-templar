@@ -82,6 +82,8 @@ public enum ReasonCode
     ProviderBadResponse,
     OfflineEngineMissing,
     OfflineEngineFailed,
+    /// <summary>High Templar's own per-minute, per-hour or per-day provider limit was full, so no call was made (not a 429 from the provider).</summary>
+    ProviderLimitReached,
 
     // Text
     EmptyTranscript = 400,

@@ -1,0 +1,362 @@
+using System.Threading.Channels;
+
+namespace HighTemplar.Engine;
+
+public sealed record TakeResult(Guid TakeId, Guid SessionId, TakeOutcome Outcome, ReasonCode Reason, Transcript? Transcript,
+    InsertionOutcome Insertion, InsertionStrategy Strategy, int Retries, long DurationMs);
+
+public sealed record SessionResult(Guid SessionId, RecordingStyle Style, ReasonCode EndReason, IReadOnlyList<TakeResult> Takes);
+
+/// <summary>
+/// One coordinator for tap, hold-to-talk and hands-free. A single capture device feeds the pure segmenter while a separate loop
+/// takes finished segments through Transcribing → Transforming → Inserting, so speech spoken during processing is buffered, not dropped.
+/// Order is fixed: transcribe, persist the raw text, optionally transform, then insert.
+/// </summary>
+public sealed class DictationCoordinator
+{
+    sealed class Session
+    {
+        public Guid Id = Guid.NewGuid();
+        public RecordingStyle Style;
+        public DictationSettings Settings = new();
+        public TargetInfo Target = new();
+        public required IAudioCapture Capture;
+        public CancellationTokenSource Cancel = new(), Stop = new();
+        public Channel<SpeechSegment> Segments = Channel.CreateUnbounded<SpeechSegment>();
+        public List<TakeResult> Takes = [];
+        public volatile bool Draining;
+        public ReasonCode EndReason;
+        public Guid? LogiCommandId;
+        public Task<SessionResult> Run = Task.FromResult<SessionResult>(null!);
+    }
+
+    readonly IAudioSource audio;
+    readonly ITranscriptionProvider transcription;
+    readonly ITransformProvider transformer;
+    readonly ITranscriptStore store;
+    readonly ITargetService targets;
+    readonly IInsertionService insertion;
+    readonly ISettingsSource settings;
+    readonly IModeResolver modes;
+    readonly IDiagnostics diagnostics;
+    readonly IClock clock;
+    readonly RetryPolicy retry;
+    readonly object gate = new();
+    Session? session;
+    Guid? currentTake;
+
+    public DictationCoordinator(IAudioSource audio, ITranscriptionProvider transcription, ITransformProvider transformer,
+        ITranscriptStore store, ITargetService targets, IInsertionService insertion, ISettingsSource settings,
+        IModeResolver modes, IDiagnostics diagnostics, IClock clock, RetryPolicy retry)
+    {
+        (this.audio, this.transcription, this.transformer, this.store, this.targets, this.insertion) =
+            (audio, transcription, transformer, store, targets, insertion);
+        (this.settings, this.modes, this.diagnostics, this.clock, this.retry) = (settings, modes, diagnostics, clock, retry);
+        Machine = new DictationStateMachine(clock);
+        Machine.Changed += c => Emit(new DiagnosticEvent
+        {
+            Kind = DiagnosticKind.StateChanged, FromState = c.From, ToState = c.To, Reason = c.Reason,
+            TakeId = currentTake, SessionId = session?.Id ?? Guid.Empty
+        });
+    }
+
+    public DictationStateMachine Machine { get; }
+    public bool IsActive { get { lock (gate) return session is not null; } }
+    public event Action<TakeResult>? TakeCompleted;
+    public event Action<SessionResult>? SessionEnded;
+
+    void Emit(DiagnosticEvent e) => diagnostics.Record(e with { Timestamp = clock.UtcNow });
+
+    public async Task<Result<Guid>> StartAsync(RecordingStyle style, Guid? logiCommandId = null, CancellationToken ct = default)
+    {
+        Session s;
+        lock (gate)
+        {
+            if (session is not null) return Result<Guid>.Fail(ReasonCode.AlreadyRunning, "A dictation session is already running.");
+            session = s = new Session { Capture = null!, Style = style, LogiCommandId = logiCommandId };
+        }
+        s.Settings = settings.Current;
+        if (Machine.State is DictationState.Completed or DictationState.Failed) Machine.ReturnToIdle();
+        Machine.Transition(DictationState.Arming);
+        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionStarted, SessionId = s.Id, Style = style, LogiCommandId = logiCommandId });
+
+        try { s.Target = await targets.CaptureAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+        catch (Exception) { s.Target = new TargetInfo { Class = TargetClass.Unknown }; }
+
+        try { s.Capture = await audio.OpenAsync(s.Settings.InputDevice, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Abort(s, ReasonCode.Cancelled, "Start cancelled.", DictationState.Idle); }
+        catch (AudioException e) { return Abort(s, e.Reason, e.Message, DictationState.Failed); }
+        catch (Exception e) { return Abort(s, ReasonCode.AudioDeviceUnavailable, e.Message, DictationState.Failed); }
+
+        Machine.Transition(DictationState.Listening);
+        s.Run = Task.Run(() => RunAsync(s));
+        return Result<Guid>.Success(s.Id);
+    }
+
+    Result<Guid> Abort(Session s, ReasonCode reason, string message, DictationState state)
+    {
+        Machine.TryTransition(state, reason);
+        lock (gate) session = null;
+        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Reason = reason });
+        return Result<Guid>.Fail(reason, message);
+    }
+
+    /// <summary>Tap stop or hold release: stop capturing, process what was heard, then end. Returns when the session is finished.</summary>
+    public async Task<SessionResult?> StopAsync()
+    {
+        Session? s;
+        lock (gate) s = session;
+        if (s is null) return null;
+        s.Stop.Cancel();
+        return await s.Run;
+    }
+
+    /// <summary>Discard unprocessed audio and cancel in-flight provider calls. Transcripts already stored are kept.</summary>
+    public async Task<SessionResult?> CancelAsync()
+    {
+        Session? s;
+        lock (gate) s = session;
+        if (s is null) return null;
+        s.EndReason = ReasonCode.Cancelled;
+        s.Cancel.Cancel();
+        return await s.Run;
+    }
+
+    async Task<SessionResult> RunAsync(Session s)
+    {
+        var pump = PumpAsync(s);
+        var process = ProcessAsync(s);
+        await Task.WhenAll(pump, process);
+        await s.Capture.DisposeAsync();
+
+        if (s.EndReason == ReasonCode.Cancelled) Machine.TryTransition(DictationState.Idle, ReasonCode.Cancelled);
+        else if (Machine.State is DictationState.Listening) Machine.TryTransition(DictationState.Idle, s.EndReason);
+        else if (s.EndReason is ReasonCode.AudioDeviceUnavailable) Machine.TryTransition(DictationState.Failed, s.EndReason);
+        currentTake = null;
+
+        var result = new SessionResult(s.Id, s.Style, s.EndReason, s.Takes.ToArray());
+        lock (gate) session = null;
+        Emit(new DiagnosticEvent { Kind = DiagnosticKind.SessionEnded, SessionId = s.Id, Style = s.Style, Reason = s.EndReason, LogiCommandId = s.LogiCommandId });
+        SessionEnded?.Invoke(result);
+        return result;
+    }
+
+    async Task PumpAsync(Session s)
+    {
+        var o = new SegmenterOptions
+        {
+            PauseMs = s.Settings.PauseMs, HardLimitMs = s.Settings.HardEndMs, Sensitivity = s.Settings.Sensitivity,
+            // Hold-to-talk and a tap without silence-stop end only when the user says so.
+            CutOnPause = s.Style == RecordingStyle.HandsFree || (s.Style == RecordingStyle.Tap && s.Settings.SilenceStop)
+        };
+        var segmenter = new SpeechSegmenter(o);
+        var idle = new IdleMonitor(clock, s.Settings.IdleStopMs);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(s.Stop.Token, s.Cancel.Token);
+        try
+        {
+            await foreach (var frame in s.Capture.FramesAsync(linked.Token))
+            {
+                var step = segmenter.Push(frame);
+                if (step.Voiced) idle.NoteSpeech();
+                bool endsSession = false;
+                if (step.Segment is { } seg)
+                {
+                    endsSession = s.Style == RecordingStyle.Tap && seg.Cause == SegmentCause.Pause;
+                    if (endsSession) s.Draining = true;
+                    await s.Segments.Writer.WriteAsync(seg);
+                }
+                if (endsSession) break;
+                if (s.Style != RecordingStyle.Hold && idle.IsExpired)
+                {
+                    s.EndReason = ReasonCode.IdleStopped;
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (AudioException e) { if (s.EndReason == ReasonCode.None) s.EndReason = e.Reason; }
+        catch (Exception) { if (s.EndReason == ReasonCode.None) s.EndReason = ReasonCode.AudioDeviceUnavailable; }
+        finally
+        {
+            s.Draining = true;
+            if (!s.Cancel.IsCancellationRequested && segmenter.Flush() is { } tail) s.Segments.Writer.TryWrite(tail);
+            s.Segments.Writer.TryComplete();
+        }
+    }
+
+    async Task ProcessAsync(Session s)
+    {
+        await foreach (var segment in s.Segments.Reader.ReadAllAsync())
+        {
+            if (s.Cancel.IsCancellationRequested) continue; // discard queued audio
+            var take = await ProcessSegmentAsync(s, segment);
+            s.Takes.Add(take);
+            TakeCompleted?.Invoke(take);
+            if (!s.Draining && !s.Cancel.IsCancellationRequested) Machine.TryTransition(DictationState.Listening);
+        }
+    }
+
+    async Task<TakeResult> ProcessSegmentAsync(Session s, SpeechSegment segment)
+    {
+        Guid takeId = Guid.NewGuid(); currentTake = takeId;
+        var started = clock.UtcNow;
+        var ct = s.Cancel.Token;
+        int retries = 0;
+        var cfg = settings.Current;
+
+        TakeResult Finish(TakeOutcome outcome, ReasonCode reason, Transcript? t = null,
+            InsertionOutcome ins = InsertionOutcome.NotAttempted, InsertionStrategy strategy = InsertionStrategy.None)
+        {
+            Machine.TryTransition(outcome switch
+            {
+                TakeOutcome.Failed => DictationState.Failed,
+                TakeOutcome.Cancelled => DictationState.Idle,
+                _ => DictationState.Completed
+            }, reason);
+            long ms = (long)(clock.UtcNow - started).TotalMilliseconds;
+            Emit(new DiagnosticEvent
+            {
+                Kind = DiagnosticKind.TakeCompleted, SessionId = s.Id, TakeId = takeId, Outcome = outcome, Reason = reason,
+                RetryCount = retries, DurationMs = ms, TargetClass = s.Target.Class, Insertion = ins, Strategy = strategy,
+                Transform = t?.Transform ?? TransformOutcome.NotAttempted, Provider = t?.Provider ?? ProviderId.None, LogiCommandId = s.LogiCommandId
+            });
+            return new TakeResult(takeId, s.Id, outcome, reason, t, ins, strategy, retries, ms);
+        }
+
+        try
+        {
+            Machine.Transition(DictationState.Segmenting);
+            if (segment.DurationMs < 500) return Finish(TakeOutcome.NothingToInsert, ReasonCode.AudioTooShort);
+
+            // 1. Transcribe (bounded, classified retry).
+            Machine.Transition(DictationState.Transcribing);
+            byte[] wav = Wav.Encode(segment.Samples, segment.SampleRate);
+            RetryOutcome<string> stt;
+            try { stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct); }
+            finally { Array.Clear(wav); }
+            retries += stt.Retries;
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = transcription.Id,
+                RetryCount = stt.Retries, Reason = stt.Reason, DurationMs = (long)(clock.UtcNow - started).TotalMilliseconds });
+            if (!stt.Ok) return Finish(TakeOutcome.Failed, stt.Reason);
+
+            // 2. Empty or punctuation-only takes are never stored as transcripts or inserted.
+            string raw = stt.Value!.Trim();
+            var hygiene = TextHygiene.Check(raw);
+            if (hygiene != ReasonCode.None) return Finish(TakeOutcome.NothingToInsert, hygiene);
+
+            // 3. Durable before any rewrite or insertion.
+            var mode = modes.Resolve(raw, s.Target.AppLabel, cfg);
+            var transcript = new Transcript
+            {
+                Id = Guid.NewGuid(), TakeId = takeId, Captured = clock.UtcNow, RawText = raw, Mode = mode,
+                Provider = transcription.Id, TargetApp = s.Target.AppLabel
+            };
+            try { await store.SaveAsync(transcript, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                Emit(new DiagnosticEvent { Kind = DiagnosticKind.Persistence, SessionId = s.Id, TakeId = takeId, Reason = ReasonCode.PersistenceFailed });
+                return Finish(TakeOutcome.Failed, ReasonCode.PersistenceFailed, transcript);
+            }
+
+            // 4. Optional rewrite. A failure keeps the raw transcript untouched.
+            Machine.Transition(DictationState.Transforming);
+            if (mode == DictationMode.Raw)
+                transcript = transcript with { Transform = TransformOutcome.Skipped };
+            else
+            {
+                var tf = await retry.ExecuteAsync(c => transformer.TransformAsync(raw, mode, cfg.VocabularyHints, c), ct);
+                retries += tf.Retries;
+                bool useful = tf.Ok && TextHygiene.IsInsertable(tf.Value);
+                transcript = useful
+                    ? transcript with { TransformedText = tf.Value!.Trim(), Transform = TransformOutcome.Succeeded }
+                    : transcript with { Transform = TransformOutcome.Failed, TransformReason = tf.Ok ? ReasonCode.TransformFailed : tf.Reason };
+                Emit(new DiagnosticEvent { Kind = DiagnosticKind.TransformResult, SessionId = s.Id, TakeId = takeId, Provider = transformer.Id,
+                    Transform = transcript.Transform, RetryCount = tf.Retries, Reason = transcript.TransformReason });
+            }
+            transcript = await Update(s, transcript, ct);
+
+            // 5. Decide what to do with it.
+            bool transformFailed = transcript.Transform == TransformOutcome.Failed;
+            switch (cfg.InsertPreference)
+            {
+                case InsertPreference.HoldForReview:
+                    return await Hold(s, transcript, ReasonCode.HeldForReview, ct, Finish);
+                case InsertPreference.InsertTransformed when transformFailed:
+                    return await Hold(s, transcript, ReasonCode.TransformFailed, ct, Finish);
+                case InsertPreference.CopyOnly:
+                {
+                    Machine.Transition(DictationState.Inserting);
+                    var copied = await SafeCopy(transcript.BestText, ct);
+                    transcript = await Update(s, transcript with { LastInsertion = Record(copied) }, ct);
+                    return copied.Outcome == InsertionOutcome.CopiedOnly
+                        ? Finish(TakeOutcome.CopiedOnly, ReasonCode.CopiedOnly, transcript, copied.Outcome, InsertionStrategy.CopyOnly)
+                        : Finish(TakeOutcome.Failed, copied.Reason, transcript, copied.Outcome, InsertionStrategy.CopyOnly);
+                }
+            }
+
+            // 6. Verify the destination, then insert. Never claim success from queued input alone.
+            Machine.Transition(DictationState.Inserting);
+            TargetInfo observed;
+            try { observed = await targets.ObserveAsync(s.Target, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { observed = s.Target with { WindowExists = false }; }
+            var check = TargetEvaluator.Evaluate(s.Target, observed);
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.TargetCheck, SessionId = s.Id, TakeId = takeId, Reason = check, TargetClass = observed.Class });
+            bool degradable = check is ReasonCode.TargetElevated or ReasonCode.TargetUnsupported; // service falls back to copy-only
+            if (check != ReasonCode.None && !degradable)
+            {
+                var refused = new InsertionResult(check == ReasonCode.TargetProtectedField ? InsertionOutcome.Refused : InsertionOutcome.Held, check, InsertionStrategy.None);
+                transcript = await Update(s, transcript with { LastInsertion = Record(refused) }, ct);
+                return Finish(TakeOutcome.Held, check, transcript, refused.Outcome);
+            }
+
+            InsertionResult result;
+            try { result = await insertion.InsertAsync(new InsertionRequest(observed, transcript.BestText, cfg.ClipboardPolicy, takeId), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { result = new(InsertionOutcome.Failed, ReasonCode.InsertionFailed, InsertionStrategy.None); }
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.InsertionResult, SessionId = s.Id, TakeId = takeId, Insertion = result.Outcome,
+                Strategy = result.Strategy, Reason = result.Reason, ClipboardReason = result.ClipboardReason, TargetClass = observed.Class });
+            transcript = await Update(s, transcript with { LastInsertion = Record(result) }, ct);
+
+            return result.Outcome switch
+            {
+                InsertionOutcome.Confirmed => Finish(TakeOutcome.Inserted, ReasonCode.None, transcript, result.Outcome, result.Strategy),
+                InsertionOutcome.Unconfirmed => Finish(TakeOutcome.InsertionUnconfirmed, ReasonCode.InsertionUnconfirmed, transcript, result.Outcome, result.Strategy),
+                InsertionOutcome.CopiedOnly => Finish(TakeOutcome.CopiedOnly, result.Reason == ReasonCode.None ? ReasonCode.CopiedOnly : result.Reason, transcript, result.Outcome, result.Strategy),
+                InsertionOutcome.Refused or InsertionOutcome.Held => Finish(TakeOutcome.Held, result.Reason, transcript, result.Outcome, result.Strategy),
+                _ => Finish(TakeOutcome.Failed, result.Reason == ReasonCode.None ? ReasonCode.InsertionFailed : result.Reason, transcript, result.Outcome, result.Strategy)
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Finish(TakeOutcome.Cancelled, ReasonCode.Cancelled);
+        }
+    }
+
+    InsertionRecord Record(InsertionResult r) => new(r.Outcome, r.Reason, r.Strategy, clock.UtcNow);
+
+    async Task<TakeResult> Hold(Session s, Transcript t, ReasonCode reason, CancellationToken ct,
+        Func<TakeOutcome, ReasonCode, Transcript?, InsertionOutcome, InsertionStrategy, TakeResult> finish)
+    {
+        t = await Update(s, t with { LastInsertion = new(InsertionOutcome.Held, reason, InsertionStrategy.None, clock.UtcNow) }, ct);
+        return finish(TakeOutcome.Held, reason, t, InsertionOutcome.Held, InsertionStrategy.None);
+    }
+
+    async Task<InsertionResult> SafeCopy(string text, CancellationToken ct)
+    {
+        try { return await insertion.CopyAsync(text, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return new(InsertionOutcome.Failed, ReasonCode.InsertionFailed, InsertionStrategy.CopyOnly); }
+    }
+
+    /// <summary>Persist a changed transcript. The raw text is already durable, so a failure here is logged, not fatal.</summary>
+    async Task<Transcript> Update(Session s, Transcript t, CancellationToken ct)
+    {
+        try { await store.SaveAsync(t, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { Emit(new DiagnosticEvent { Kind = DiagnosticKind.Persistence, SessionId = s.Id, TakeId = t.TakeId, Reason = ReasonCode.PersistenceFailed }); }
+        return t;
+    }
+}

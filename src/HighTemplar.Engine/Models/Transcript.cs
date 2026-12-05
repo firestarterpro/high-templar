@@ -1,0 +1,29 @@
+namespace HighTemplar.Engine;
+
+public sealed record InsertionRecord(
+    InsertionOutcome Outcome, ReasonCode Reason, InsertionStrategy Strategy, DateTimeOffset At);
+
+/// <summary>
+/// One successful transcription. Raw and transformed text are separate fields: a failed or later rewrite never overwrites <see cref="RawText"/>.
+/// </summary>
+public sealed record Transcript
+{
+    public required Guid Id { get; init; }
+    public required Guid TakeId { get; init; }
+    public required DateTimeOffset Captured { get; init; }
+    public required string RawText { get; init; }
+    public string? TransformedText { get; init; }
+    public DictationMode Mode { get; init; } = DictationMode.Clean;
+    public TransformOutcome Transform { get; init; } = TransformOutcome.NotAttempted;
+    public ReasonCode TransformReason { get; init; } = ReasonCode.None;
+    public ProviderId Provider { get; init; } = ProviderId.None;
+    /// <summary>Display label of the destination app when known. Stored with the transcript, never written to diagnostics.</summary>
+    public string TargetApp { get; init; } = "";
+    public InsertionRecord? LastInsertion { get; init; }
+
+    /// <summary>Best text to hand to a control surface: transformed when it exists, else raw.</summary>
+    public string BestText => TransformedText is { Length: > 0 } t ? t : RawText;
+}
+
+public sealed record TranscriptSummary(Guid Id, DateTimeOffset Captured, DictationMode Mode, TransformOutcome Transform,
+    InsertionOutcome LastInsertion, int Slot);

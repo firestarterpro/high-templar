@@ -128,7 +128,6 @@ public class HoldToTalkTests
     [Theory]
     [InlineData("F9", 0x78)]
     [InlineData("f1", 0x70)]
-    [InlineData("A", 0x41)]
     [InlineData("pause", 0x13)]
     public void Shortcut_text_maps_to_a_virtual_key(string text, int vk)
     {
@@ -140,6 +139,8 @@ public class HoldToTalkTests
     [InlineData("")]
     [InlineData("F99")]
     [InlineData("Ctrl+Z")]
+    [InlineData("A")] [InlineData("z")] [InlineData("7")] [InlineData("Space")] [InlineData(" space ")]
+    [InlineData(";")] [InlineData(",")] [InlineData(".")] [InlineData("-")] [InlineData("/")] [InlineData("Enter")] [InlineData("Tab")] [InlineData("Backspace")]
     public void Unknown_shortcut_text_is_rejected(string text) => Assert.False(KeyNames.TryParse(text, out _));
 }
 

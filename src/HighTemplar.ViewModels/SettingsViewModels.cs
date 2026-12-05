@@ -67,7 +67,7 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
         Check("Audio seconds per day", AudioSecondsPerDay, AudioSeconds);
         Check("Clipboard excerpt tokens", ClipboardTokenCap, ClipboardTokens);
         Check("Warning percent", WarnPercent, WarnPercentRange);
-        if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Try F1 to F24, a letter or digit, Pause, Insert or Home.");
+        if (shortcutValid is not null && !shortcutValid(Shortcut)) list.Add($"'{Shortcut}' is not a key I can use. Pick a key that types nothing: F1 to F24, Pause, ScrollLock, Insert, Home, End, PageUp or PageDown. Letters, digits and Space are not allowed because they would start a recording while you type.");
         return list;
     }
 

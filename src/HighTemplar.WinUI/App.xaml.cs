@@ -260,7 +260,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         string shortcut;
         try { shortcut = Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Shortcut; }
         catch (Exception e) { vm.ReportStatus($"Hold-to-talk is off: the settings could not be read ({e.GetType().Name})."); return; }
-        if (!KeyNames.TryParse(shortcut, out int vk)) { vm.ReportStatus($"Hold-to-talk key '{shortcut}' is not recognised; change it in Settings."); return; }
+        if (!KeyNames.TryParse(shortcut, out int vk)) { vm.ReportStatus($"Hold-to-talk key '{shortcut}' cannot be used as a hold-to-talk key (letters, digits and Space would start a recording while you type); change it in Settings."); return; }
         hold = new HoldToTalkController(new HoldKeyWatcher(vk), new HoldAdapter(Services.GetRequiredService<DictationService>()),
             () => { try { return settings.Current.Style == RecordingStyle.Hold; } catch (Exception) { return false; } }); // read on a pool thread: never throw into the hold chain
         hold.StartFailed += reason => vm.ReportStartFailure(reason); // a refused start (no microphone, permission) is told, not swallowed

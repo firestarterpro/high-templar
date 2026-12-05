@@ -121,7 +121,7 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
 /// <summary>Invocation palette: fuzzy-ish filter over modes and fixed actions. Pure, so it is unit tested.</summary>
 public sealed record PaletteItem(string Title, string Kind, DictationMode? Mode = null, string? Action = null);
 
-public sealed class PaletteViewModel(IDictationControl dictation)
+public sealed class PaletteViewModel(IDictationControl dictation, ITakeActions? takes = null)
 {
     static readonly PaletteItem[] Actions =
     [
@@ -129,7 +129,12 @@ public sealed class PaletteViewModel(IDictationControl dictation)
         new("Cancel dictation", "Action", Action: "cancel"),
         new("Copy last take", "Action", Action: "copy-last"),
         new("Insert last take", "Action", Action: "insert-last"),
+        new("Open Settings", "Action", Action: "settings"),
+        new("Recover a take", "Action", Action: "recovery"),
     ];
+
+    /// <summary>Raised for actions that open a window; the host decides how.</summary>
+    public event Action<string>? Navigate;
 
     public IReadOnlyList<PaletteItem> Search(string query)
     {
@@ -137,5 +142,27 @@ public sealed class PaletteViewModel(IDictationControl dictation)
         var terms = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (terms.Length == 0) return all;
         return all.Where(i => terms.All(t => i.Title.Contains(t, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    /// <summary>Runs the item and returns a short status line. Insert-last is refused here only when there is no take; target checks stay in the insertion path.</summary>
+    public async Task<string> ExecuteAsync(PaletteItem item)
+    {
+        if (item.Mode is { } m) { dictation.SelectMode(m); return $"Mode: {item.Title.Replace("Mode: ", "")}"; }
+        switch (item.Action)
+        {
+            case "toggle": await dictation.ToggleAsync(); return "Toggled dictation";
+            case "cancel": await dictation.CancelAsync(); return "Cancelled";
+            case "copy-last":
+            case "insert-last":
+            {
+                if (takes is null) return "Takes are not available.";
+                var list = await takes.ListAsync();
+                if (list.Count == 0) return "No takes yet.";
+                var id = list[0].Id;
+                return item.Action == "copy-last" ? await takes.CopyAsync(id, false) : await takes.InsertAsync(id, false);
+            }
+            case "settings" or "recovery": Navigate?.Invoke(item.Action); return "";
+            default: return "";
+        }
     }
 }

@@ -7,6 +7,8 @@ public sealed record TargetInfo
     public int ProcessId { get; init; }
     /// <summary>Executable name without path, lower case (matching key for <see cref="AppProfile"/>). Not written to diagnostics.</summary>
     public string ProcessName { get; init; } = "";
+    /// <summary>Foreground window title. Evidence for the user and the recovery screen only: never written to diagnostics.</summary>
+    public string WindowTitle { get; init; } = "";
     public string AppLabel { get; init; } = "";
     /// <summary>Opaque id of the focused editable control when evidence exists, else empty.</summary>
     public string ControlKey { get; init; } = "";

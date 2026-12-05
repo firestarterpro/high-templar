@@ -112,10 +112,130 @@ public class ViewModelTests
     public void Palette_filters_modes_and_actions_and_lists_everything_for_an_empty_query()
     {
         var p = new PaletteViewModel(new FakeDictation());
-        Assert.Equal(7, p.Search("").Count);
+        Assert.Equal(9, p.Search("").Count);
         var codex = Assert.Single(p.Search("codex"));
         Assert.Equal(DictationMode.CodexAgent, codex.Mode);
         Assert.Equal(2, p.Search("last take").Count);
         Assert.Empty(p.Search("zzzz"));
+    }
+}
+
+public class SettingsAndRecoveryTests
+{
+    sealed class Editor : ISettingsEditor
+    {
+        public EditableSettings Stored = new(new UsageCaps(), RecordingStyle.Tap, ClipboardPolicy.KeepDictatedText, false, true, true);
+        public int Saves;
+        public EditableSettings Load() => Stored;
+        public void Save(EditableSettings s) { Stored = s; Saves++; }
+    }
+
+    [Fact]
+    public void Caps_load_edit_and_save()
+    {
+        var e = new Editor(); var vm = new SettingsViewModel(e);
+        vm.Load();
+        Assert.Equal(200_000, vm.TextTokensPerDay);
+        Assert.Equal(80, vm.WarnPercent);
+        vm.TextTokensPerDay = 50_000; vm.AudioSecondsPerDay = 3_600; vm.WarnPercent = 90; vm.Style = RecordingStyle.Hold;
+        Assert.True(vm.Save());
+        Assert.Equal(50_000, e.Stored.Caps.TextTokensPerDay);
+        Assert.Equal(0.9, e.Stored.Caps.WarnFraction, 3);
+        Assert.Equal(RecordingStyle.Hold, e.Stored.Style);
+    }
+
+    [Fact]
+    public void Out_of_range_caps_are_refused_not_clamped()
+    {
+        var e = new Editor(); var vm = new SettingsViewModel(e);
+        vm.Load();
+        vm.TextRequestsPerDay = 5; vm.ClipboardTokenCap = 999_999;
+        Assert.False(vm.Save());
+        Assert.Equal(0, e.Saves);
+        Assert.Equal(2, vm.Errors.Count);
+    }
+
+    [Fact]
+    public void Reset_restores_the_default_caps()
+    {
+        var vm = new SettingsViewModel(new Editor());
+        vm.Load(); vm.TextTokensPerDay = 5_000;
+        vm.ResetCapsToDefaults();
+        Assert.Equal(new UsageCaps().TextTokensPerDay, vm.TextTokensPerDay);
+    }
+
+    sealed class Takes(params InsertionOutcome[] outcomes) : ITakeActions
+    {
+        public List<string> Calls = [];
+        public Task<IReadOnlyList<TranscriptSummary>> ListAsync() => Task.FromResult<IReadOnlyList<TranscriptSummary>>(
+            outcomes.Select((o, i) => new TranscriptSummary(Guid.NewGuid(), DateTimeOffset.UtcNow, DictationMode.Clean, TransformOutcome.Succeeded, o, i + 1)).ToList());
+        public Task<string> CopyAsync(Guid id, bool raw) { Calls.Add("copy"); return Task.FromResult("Copied"); }
+        public Task<string> InsertAsync(Guid id, bool raw) { Calls.Add("insert"); return Task.FromResult("Inserted"); }
+    }
+
+    [Fact]
+    public async Task Recovery_lists_only_takes_that_are_not_confirmed()
+    {
+        var vm = new RecoveryViewModel(new Takes(InsertionOutcome.Confirmed, InsertionOutcome.Held, InsertionOutcome.Unconfirmed));
+        await vm.RefreshAsync();
+        Assert.Equal(2, vm.Items.Count);
+        Assert.DoesNotContain(vm.Items, i => i.Outcome == InsertionOutcome.Confirmed);
+        Assert.Contains("2 take", vm.Message);
+    }
+
+    [Fact]
+    public async Task Recovery_says_so_when_there_is_nothing_to_recover()
+    {
+        var vm = new RecoveryViewModel(new Takes(InsertionOutcome.Confirmed));
+        await vm.RefreshAsync();
+        Assert.Empty(vm.Items);
+        Assert.StartsWith("Nothing to recover", vm.Message);
+    }
+
+    sealed class Dictation(DictationState s) : IDictationControl
+    {
+        public DictationState State { get; } = s;
+        public DictationMode Selected;
+        public int Toggles;
+        public IReadOnlyList<ModeInfo> ListModes() => [new(DictationMode.Raw, "Raw", ModeTier.Core, 1, [], false, false)];
+        public void SelectMode(DictationMode m) => Selected = m;
+        public Task ToggleAsync() { Toggles++; return Task.CompletedTask; }
+        public Task CancelAsync() => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void Tray_menu_follows_the_dictation_state_and_close_goes_to_tray_until_quit()
+    {
+        var idle = new TrayViewModel(new Dictation(DictationState.Idle));
+        Assert.Equal("Start dictation", idle.BuildMenu()[0].Title);
+        Assert.False(idle.BuildMenu().First(i => i.Command == "cancel").Enabled);
+        var busy = new TrayViewModel(new Dictation(DictationState.Listening));
+        Assert.Equal("Stop dictation", busy.BuildMenu()[0].Title);
+        Assert.True(busy.BuildMenu().First(i => i.Command == "cancel").Enabled);
+        Assert.True(idle.ShouldHideOnClose(false));
+        Assert.False(idle.ShouldHideOnClose(true));
+    }
+
+    [Fact]
+    public async Task Palette_executes_modes_actions_and_navigation()
+    {
+        var d = new Dictation(DictationState.Idle); var t = new Takes(InsertionOutcome.Confirmed);
+        var p = new PaletteViewModel(d, t);
+        string? nav = null; p.Navigate += a => nav = a;
+        var items = p.Search("raw");
+        await p.ExecuteAsync(items.First(i => i.Mode is not null));
+        Assert.Equal(DictationMode.Raw, d.Selected);
+        await p.ExecuteAsync(p.Search("start").First());
+        Assert.Equal(1, d.Toggles);
+        Assert.Equal("Copied", await p.ExecuteAsync(p.Search("copy").First()));
+        await p.ExecuteAsync(p.Search("settings").First());
+        Assert.Equal("settings", nav);
+    }
+
+    [Fact]
+    public async Task Palette_copy_last_without_takes_says_so()
+    {
+        var p = new PaletteViewModel(new Dictation(DictationState.Idle), new Takes());
+        Assert.Equal("No takes yet.", await p.ExecuteAsync(p.Search("copy").First()));
     }
 }

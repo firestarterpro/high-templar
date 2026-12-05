@@ -4,10 +4,10 @@ namespace HighTemplar.Windows;
 
 /// <summary>
 /// Executes what <see cref="InsertionPlanner"/> decides. Clipboard paste cannot prove the target consumed the text, so it reports
-/// Unconfirmed; only UIA value writes (not implemented yet) may report Confirmed. The clipboard is restored only after a confirmed
+/// Unconfirmed; only a UIA value write into an empty field, read back, may report Confirmed. A failed or inapplicable UIA write falls back to Ctrl+V paste. The clipboard is restored only after a confirmed
 /// insertion, so with paste strategies the dictated text normally stays on the clipboard for recovery.
 /// </summary>
-public sealed class WinInsertionService(ITargetService targets, ClipboardAccess clipboard, IEnumerable<AppProfile>? profiles = null) : IInsertionService
+public sealed class WinInsertionService(ITargetService targets, ClipboardAccess clipboard, IEnumerable<AppProfile>? profiles = null, IUiaInserter? uia = null) : IInsertionService
 {
     public async Task<InsertionResult> InsertAsync(InsertionRequest request, CancellationToken ct)
     {
@@ -19,6 +19,16 @@ public sealed class WinInsertionService(ITargetService targets, ClipboardAccess 
         var changed = TargetEvaluator.Evaluate(request.Target, current);
         if (changed != ReasonCode.None)
             return Held(request.Text, changed, TargetEvaluator.Explain(changed));
+
+        if (plan.Strategy == InsertionStrategy.UiaValue && uia is not null)
+        {
+            var written = uia.TryInsertIntoEmptyField(request.Text);
+            if (written == UiaInsertOutcome.Confirmed)
+                return new(InsertionOutcome.Confirmed, ReasonCode.None, InsertionStrategy.UiaValue, Message: "Written through UI Automation and read back.");
+            plan = plan with { Strategy = InsertionStrategy.ClipboardPaste, Chord = PasteChord.CtrlV };
+        }
+        else if (plan.Strategy == InsertionStrategy.UiaValue)
+            plan = plan with { Strategy = InsertionStrategy.ClipboardPaste, Chord = PasteChord.CtrlV };
 
         var before = clipboard.Capture();
         if (!clipboard.TryWrite(request.Text))

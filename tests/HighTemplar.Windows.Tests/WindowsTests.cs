@@ -1,3 +1,4 @@
+using HighTemplar.Engine;
 using HighTemplar.Application;
 using HighTemplar.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,5 +91,92 @@ public class WindowsCompositionTests
             Assert.NotNull(sp.GetService(typeof(HighTemplar.Application.DictationService)));
         }
         finally { try { Directory.Delete(root, true); } catch { } }
+    }
+}
+
+public class HoldToTalkTests
+{
+    sealed class Recorder : IHoldDictation
+    {
+        public List<string> Calls = [];
+        public Task HoldStartAsync() { lock (Calls) Calls.Add("start"); return Task.Delay(30); }
+        public Task HoldStopAsync() { lock (Calls) Calls.Add("stop"); return Task.CompletedTask; }
+    }
+
+    [Fact]
+    public async Task A_quick_tap_still_starts_before_it_stops_and_never_overlaps()
+    {
+        bool down = false; var rec = new Recorder();
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => true);
+        c.Start();
+        await Task.Delay(30); down = true; await Task.Delay(25); down = false; await Task.Delay(40);
+        await c.Idle();
+        Assert.Equal(["start", "stop"], rec.Calls);
+    }
+
+    [Fact]
+    public async Task The_key_is_ignored_when_hold_style_is_not_selected()
+    {
+        bool down = false; var rec = new Recorder();
+        using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => false);
+        c.Start();
+        await Task.Delay(30); down = true; await Task.Delay(40); down = false; await Task.Delay(40);
+        await c.Idle();
+        Assert.Empty(rec.Calls);
+    }
+
+    [Theory]
+    [InlineData("F9", 0x78)]
+    [InlineData("f1", 0x70)]
+    [InlineData("A", 0x41)]
+    [InlineData("pause", 0x13)]
+    public void Shortcut_text_maps_to_a_virtual_key(string text, int vk)
+    {
+        Assert.True(KeyNames.TryParse(text, out int got));
+        Assert.Equal(vk, got);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("F99")]
+    [InlineData("Ctrl+Z")]
+    public void Unknown_shortcut_text_is_rejected(string text) => Assert.False(KeyNames.TryParse(text, out _));
+}
+
+public class UiaInsertionTests
+{
+    sealed class Targets(TargetInfo t) : ITargetService
+    {
+        public Task<TargetInfo> CaptureAsync(CancellationToken ct) => Task.FromResult(t);
+        public Task<TargetInfo> ObserveAsync(TargetInfo c, CancellationToken ct) => Task.FromResult(t);
+    }
+    sealed class Inserter(UiaInsertOutcome o) : IUiaInserter
+    {
+        public int Calls; public UiaInsertOutcome TryInsertIntoEmptyField(string text) { Calls++; return o; }
+    }
+
+    static readonly AppProfile[] Profiles = [new("fancyapp", TargetClass.PlainEditor, AllowUiaValue: true)];
+    static TargetInfo Target() => new() { WindowHandle = 5, ProcessId = 9, ProcessName = "fancyapp", SupportsUiaValue = true, Class = TargetClass.PlainEditor };
+
+    [Fact]
+    public async Task A_confirmed_uia_write_is_the_only_confirmed_insertion_and_skips_the_clipboard()
+    {
+        var u = new Inserter(UiaInsertOutcome.Confirmed);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u);
+        var r = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default);
+        Assert.Equal(InsertionOutcome.Confirmed, r.Outcome);
+        Assert.Equal(InsertionStrategy.UiaValue, r.Strategy);
+        Assert.Equal(1, u.Calls);
+    }
+
+    [Fact]
+    public async Task A_password_field_never_reaches_the_uia_writer()
+    {
+        var u = new Inserter(UiaInsertOutcome.Confirmed);
+        var t = Target() with { IsProtectedField = true };
+        var svc = new WinInsertionService(new Targets(t), new ClipboardAccess(), Profiles, u);
+        var r = await svc.InsertAsync(new(t, "secret", ClipboardPolicy.KeepDictatedText, Guid.NewGuid()), default);
+        Assert.Equal(InsertionOutcome.Refused, r.Outcome);
+        Assert.Equal(0, u.Calls);
     }
 }

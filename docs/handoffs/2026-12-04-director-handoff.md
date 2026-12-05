@@ -30,8 +30,8 @@ Purpose: let a fresh coordinator and director, in a new Claude project, continue
 
 - 🟢 **Phase 1: Reconcile.** Done. Local and remote compared, the owner's changes kept, and the feature branch created. Repo intelligence: project id `proj-high-templar`; `scan` and `analyze` run; the task searches found the directive, the reliability handoff and the prototype sources. (Note: `status` does not take `--project` in the current CLI; `scan`, `analyze` and `search` do.)
 - 🟢 **Phase 2: Architecture and criteria.** Done. See `2026-12-04-phase2-architecture-map.md`.
-- 🔴 **Phase 3: Engine, state machine, persistence and tests.** Not started (see above). A ready-to-use worker brief is below.
-- 🔴 **Phase 4: Windows services.** Audio capture, global hotkeys, destination tracking, insertion strategies and app profiles, clipboard policies, and a non-activating HUD window style.
+- 🟢 **Phase 3: Engine, state machine, persistence and tests.** Done (updated 2026-12-05). See `2026-12-05-phase3-engine-handoff.md`. Mode system added after it (commit 51ca759, 224 tests): `2026-12-05-mode-redesign-spec.md`, owner decisions at its end. The Phase 3 worker brief below is historical.
+- 🟡 **Phase 4: Windows services.** Owner said go on 2026-12-05. `net8.0-windows` projects compile in the cloud container with `EnableWindowsTargeting=true` (compile-only; nothing Windows-specific can run there, so live checks stay with the owner in Phase 7). Interfaces to implement are in the Phase 3 handoff. Audio capture, global hotkeys, destination tracking, insertion strategies and app profiles, clipboard policies, and a non-activating HUD window style.
 - 🔴 **Phase 5: WinUI 3 surfaces.** Command Center, Storm HUD, Invocation Palette, single-instance behavior, MVVM Toolkit and DI composition.
 - 🔴 **Phase 6: Logi Cool J IPC.** A transport spike first (named pipes vs local activation/protocol), then the versioned contract, the High Templar endpoint, and the Logi Cool J adapter and mappings. A read-only fact-gathering worker was started and stopped with no results, so this also starts from zero.
 - 🔴 **Phase 7: Acceptance.** Run the automated suite once, then the live matrix from directive section 14. **Each live step needs one bounded test notice and the owner's yes** (microphone, simulated keys, clipboard, external apps, elevated targets, Logi hardware).
@@ -82,7 +82,9 @@ Parallel option: a Haiku worker can do the Phase 6 read-only fact gathering at t
 
 ## Next step
 
-In the new project: the director (Opus 5.5, Medium, Ultracode) reads this file, confirms `feature/winui3-2-0` and PR 5 are as described, and starts Phase 3 with the brief above. Phase 6 fact gathering can run alongside it.
+**Current (2026-12-05):** Phase 4 is in progress in the Phase 3 thread. Read the Phase 3 handoff and the mode spec first. Owner-pending items: Gemini provider decision, rebuild the prototype once on Windows, confirm `Continuous` maps to hands-free, Copilot builds the glossary generator. Phase 5 must include the cap meter UI.
+
+Original next step (Phase 3, done): in the new project: the director (Opus 5.5, Medium, Ultracode) reads this file, confirms `feature/winui3-2-0` and PR 5 are as described, and starts Phase 3 with the brief above. Phase 6 fact gathering can run alongside it.
 
 ## 🅿️ Parked
 

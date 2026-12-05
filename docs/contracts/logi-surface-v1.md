@@ -1,0 +1,142 @@
+# High Templar Surface Contract v1 (Logi Cool J and other control surfaces)
+
+Date: 2026-12-05
+Status: **Approved design, not implemented.** Docs only. Phase 6 starts with the bounded transport spike required by the build directive (section 11). The spike may change the transport (section 2) but not the views, intents or guarantees below. Production implementation is not started by merging this file.
+Companion spec: `docs/handoffs/2026-12-05-logi-console-integration-spec.md` (pages, hardware limits, build split). Where the two differ, this contract wins.
+
+## 1. Roles
+
+- **High Templar** (server) is authoritative for dictation state, modes, transcript content, chunk boundaries, selection, transformations, insertion, clipboard policy and diagnostics.
+- **The surface** (client, first one is Logi Cool J) presents what High Templar publishes and sends user intent. It never parses, rewrites, chunks or stores transcript text.
+- The protocol is **views** (published data) and **intents** (requests). It has no notion of pages. Surface pages are client-side manifests, so adding a page that uses existing views and intents requires no protocol change.
+
+## 2. Transport (recommended; confirmed by the Phase 6 spike)
+
+- Windows named pipe per user: `\\.\pipe\HighTemplar.Surface.v1.<user-sid-hash>`, created with `PipeOptions.CurrentUserOnly`. High Templar listens; surfaces connect.
+- UTF-8 JSON, one message per line, 64 KB maximum per message.
+- Client reconnect with backoff 0.5 s to 5 s plus jitter. `ping`/`pong` every 5 s; three misses mean disconnected. After reconnecting the client re-sends `hello`, re-subscribes and receives fresh snapshots.
+- No shared mutable files and no simulated shortcuts as the integration path.
+
+## 3. Envelope
+
+```json
+{"v":1,"kind":"req|res|evt","id":"c-42","name":"selection.set","corr":"optional-correlation","sensitive":false,"body":{}}
+```
+
+- `id` is unique per sender; a `res` echoes the request `id`.
+- `sensitive: true` marks a body that contains transcript text. **Neither side may log, persist, trace or include a sensitive body in crash output.** Logs may record `kind`, `name`, `id`, `corr`, byte size and latency only.
+- Error responses: `{"ok":false,"code":"…","message":"…"}`. `message` never contains transcript text. Codes: `unsupported`, `unavailable`, `stale_selection`, `not_found`, `busy`, `cap_reached`, `protected_target`, `version_mismatch`, `bad_request`, `internal`.
+
+## 4. Handshake, versioning and capabilities
+
+Client:
+```json
+{"kind":"req","name":"hello","body":{"client":"logi-cool-j","clientVersion":"x.y.z","contract":{"major":1,"minor":0},
+ "surface":{"rows":3,"cols":3,"tilePx":116,"maxCharsPerTile":34,"maxLines":3}}}
+```
+Server:
+```json
+{"kind":"res","name":"hello","body":{"ok":true,"contract":{"major":1,"minor":0},"server":"high-templar","serverVersion":"x.y.z",
+ "views":["service","session","modes","takes","lens","selection","usage"],
+ "intents":["record.toggle","…"],
+ "capabilities":{"lens.grid":true,"lens.focus":false,"selection.range":false,"pack.set":false,"record.hold":true},
+ "limits":{"maxRecent":3,"previewChars":24}}}
+```
+
+- **Major** must match or both sides enter `version_mismatch` (the surface shows "High Templar needs update"; High Templar shows a notice). No other traffic is allowed.
+- **Minor** changes are additive only: new views, intents, fields or capabilities. Receivers ignore unknown fields. An unknown intent returns `unsupported`.
+- **Capabilities** gate optional behaviour. A surface must check them and hide or fall back, never assume. A capability that is `false` or absent means "not available"; the related intents return `unsupported`.
+
+## 5. Storm Lens (transcript navigation primitive)
+
+Storm Lens is the transcript window that a surface draws. It is defined for any `rows x cols`, not only 3x3.
+
+| Lens | Meaning | v1 status |
+|---|---|---|
+| **Grid Lens** | consecutive semantic chunks in reading order, paged | **required** (`lens.grid`) |
+| **Focus Lens** | moving window: the active chunk is conceptually centred, earlier context above and before it, later context after and below it | reserved for the Fable phase (`lens.focus`); may ship early only if it falls out of the same primitive at no cost |
+| **Range Lens** | a contiguous multi-chunk selection shown as one illuminated passage | optional (`selection.range`); falls back to single-chunk selection without blocking release |
+
+### 5.1 Chunk guarantees (the compatibility contract)
+
+How High Templar finds semantic boundaries (scoring, weights, heuristics) is an **Engine implementation detail and not part of this contract**. It can change in any release without a protocol bump. The contract guarantees only:
+
+1. **Determinism.** The same exact text version and the same surface metrics produce the same chunks, in the same order.
+2. **Ordering.** Chunks are a gap-free, non-overlapping, ordered cover of the text (whitespace between chunks may be trimmed for display).
+3. **Stable identity per text version.** `textRef = {transcriptId, field, version}` where `field` is `raw`, `transformed` or `derived:<id>` and `version` is an opaque token that changes whenever the text changes. `chunkId` is opaque and stable for that `textRef`. A chunker change on the server may produce new chunk ids for the same text, which surfaces handle like any `stale_selection`.
+4. **Ranges.** Each chunk carries `start` and `length` (UTF-16 offsets into that exact text version) for display and diagnostics. Intents identify chunks by `chunkId` only; High Templar never trusts offsets sent by a surface.
+5. **Bounded display text.** A chunk's `text` fits `maxCharsPerTile` and `maxLines` from `hello`. A literal longer than a tile (path, URL) is never split mid-literal; it gets its own chunk with `display` truncated and `truncated: true`.
+6. **Continuation metadata.** Each lens response reports `pageIndex`, `pageCount`, `chunkCount`, `hasPrevious`, `hasNext`, and per cell `continuesFromPrevious` / `continuesToNext` when a sentence crosses a cell boundary.
+
+### 5.2 Lens view
+
+`view.subscribe {"view":"lens","params":{"textRef":"active"|{…},"layout":"grid"|"focus","rows":3,"cols":3,"anchor":{"page":0}|{"chunkId":"…"}}}`
+
+Body of `view.changed` for `lens` (sensitive):
+```json
+{"textRef":{"transcriptId":"…","field":"transformed","version":"v7f3a"},"layout":"grid","rows":3,"cols":3,
+ "pageIndex":1,"pageCount":4,"chunkCount":31,"hasPrevious":true,"hasNext":true,"live":false,
+ "cells":[{"r":0,"c":0,"chunkId":"…","index":9,"text":"so the dial moves","truncated":false,
+           "role":"chunk|selected|rangeStart|rangeEnd|inRange|context|empty",
+           "continuesFromPrevious":true,"continuesToNext":false}]}
+```
+
+- `live: true` while a take is still processing; cells then show raw text and are replaced when the transformed text lands (new `version`).
+- For `focus`, `anchor` is a `chunkId` and the server decides placement. The surface draws cells as given.
+
+### 5.3 Selection
+
+- One selection per surface connection, owned by High Templar. Baseline: a single chunk `{textRef, anchorChunkId}`.
+- With `selection.range`: `{textRef, anchorChunkId, activeChunkId}`. The range is every chunk between the two inclusive, contiguous only. The **active endpoint** is the one the dial moves.
+- Every change from any surface (keypad or Command Center) emits `selection.changed`, so all surfaces stay in sync.
+- If an intent names a `version` that is no longer current, the response is `stale_selection` with the nearest equivalent selection in the current version; the surface re-renders.
+- **Selection is non-destructive.** Copy, insert and transform act on the selection; nothing replaces transcript text in v1.
+
+## 6. Views
+
+Subscribe with `view.subscribe {view, params}`, unsubscribe with `view.unsubscribe {view}`. Updates arrive as `view.changed {view, body}` with a full snapshot.
+
+| View | Body | Sensitive |
+|---|---|---|
+| `service` | availability, contract, server version | no |
+| `session` | dictation state (`idle`, `arming`, `listening`, `processing`, `transformed`, `inserted`, `failed`), current mode, armed one-shot mode, active transcript id, target label and capability class, transcription provider, context pack level or budget, clipboard policy state (display only), last insertion result, failure reason code | no |
+| `modes` | ordered ring: id, label, glyph id, colour token, tier (`core` or `oneshot`), default pack | no |
+| `takes` | up to 3: id, slot, captured, mode, transform result, insertion result, target label, `preview` (at most `previewChars`; `•••` for protected targets) | **yes** |
+| `lens` | section 5.2 | **yes** |
+| `selection` | textRef, anchorChunkId, activeChunkId, startIndex, endIndex, chunkCount | no |
+| `usage` | daily token and audio percentage, per-minute status, warning thresholds (from the adjustable caps) | no |
+
+## 7. Intents
+
+Required by the build directive (names fixed):
+`record.toggle`, `record.hold.start`, `record.hold.stop`, `mode.list`, `mode.select {mode}`, `transcript.recent.list` (at most 3), `transcript.select {id}`, `transcript.transform {id, mode}`, `transcript.copy {id}`, `transcript.insert {id}`, `app.open {view?, id?, chunkId?}`, `logs.open`.
+
+Added in v1:
+
+| Intent | Notes |
+|---|---|
+| `mode.step {delta}` | dial input; server applies ring order, clamping and the soft stop between core and one-shot tiers |
+| `mode.arm {mode}` | one-shot mode for the next take only |
+| `lens.page {delta}` | Grid Lens page back or forward |
+| `selection.set {chunkId}` | single selection; resets any range |
+| `selection.step {delta}` | moves the selection, or the active endpoint of a range; crosses pages |
+| `selection.extend {chunkId}` | capability `selection.range`; sets the active endpoint |
+| `selection.collapse` | capability `selection.range`; back to single chunk at the active endpoint |
+| `selection.open {edit?}` | opens Command Center at the selection; `edit` opens the editor view (editing happens there) |
+| `selection.highlight` | highlights the selection inside High Templar only; `unavailable` until Command Center supports it; never touches third-party apps |
+| `selection.copy`, `selection.insert` | act on the selection or range; follow High Templar's insertion and clipboard policy |
+| `selection.transform {mode}` | returns a new `derived` textRef (preview); never replaces the source |
+| `pack.set {level}` | **conditional**: offered only when the functional build exposes a user-selectable pack level (capability `pack.set`) |
+
+Not in v1 (deferred by owner decision): `prefix.lock`, `clipboard.allowOnce`. Clipboard behaviour is owned by High Templar's insertion and clipboard policy; surfaces only display it. Reserved for v2 (requires a transcript revision model): `selection.replace.propose`, `selection.replace.confirm` (confirmation in Command Center only).
+
+## 8. Events
+
+`view.changed`, `selection.changed`, `toast {text, severity: info|warn|error, ttlMs}` (short status text the surface may overlay; never transcript text), `insertion.result {outcome, reason}`, `failure {code}`, `service.stopping`.
+
+## 9. Privacy rules (binding on both sides)
+
+- Transcript text may cross the pipe only in `takes.preview` and `lens` cells, always with `sensitive: true`.
+- It must not be written to: either side's logs, High Templar diagnostics, the Logi plugin service (draw text into bitmaps; keep command display names generic), telemetry, crash dumps, repository files, or hardware evidence captures unless the owner authorizes a specific test. Tests and fixtures use synthetic text.
+- Protected or password targets: previews and lens cells show `•••`.
+- A High Templar setting **privacy blank** sends metadata only (no text) to all surfaces, for screen sharing.

@@ -47,8 +47,10 @@ public sealed class ModePipeline(ITransformProvider transformer, RetryPolicy ret
         var pack = ContextPackBuilder.Build(spec, hits, r.Settings.StandingRules, r.Target, clip, r.Settings.Caps.ClipboardTokenCap);
 
         var call = await retry.ExecuteAsync(c => transformer.TransformAsync(prepared, mode, r.Settings.VocabularyHints, pack, c), ct);
-        meter.RecordText(call.Attempts, (long)call.Attempts * (Text.Tokens(prepared) + pack.EstimatedTokens + 180),
-            Text.Tokens(call.Value), call.Reason == ReasonCode.ProviderRateLimited);
+        // Only a successful call is usage; a failed or rate-limited attempt is not billed as a request or as tokens. The rate-limit hit still counts.
+        bool rateLimited = call.Reason == ReasonCode.ProviderRateLimited;
+        if (call.Ok || rateLimited)
+            meter.RecordText(call.Ok ? 1 : 0, call.Ok ? Text.Tokens(prepared) + pack.EstimatedTokens + 180 : 0, call.Ok ? Text.Tokens(call.Value) : 0, rateLimited);
         if (!call.Ok)
             return new(TransformOutcome.Failed, null, call.Reason, call.Retries, transformer.Id, mode, pack);
         string output = call.Value!.Trim();

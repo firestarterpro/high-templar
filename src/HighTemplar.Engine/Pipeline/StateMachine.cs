@@ -29,6 +29,9 @@ public sealed class DictationStateMachine(IClock clock)
         [DictationState.Failed] = [DictationState.Idle, DictationState.Arming, DictationState.Listening, DictationState.Segmenting]
     };
 
+    /// <summary>History exists for diagnostics and tests; the newest entries are kept so a long-running app does not grow without bound.</summary>
+    public const int MaxHistory = 256;
+
     readonly object gate = new();
     readonly List<StateChange> history = [];
 
@@ -49,6 +52,7 @@ public sealed class DictationStateMachine(IClock clock)
             change = new StateChange(State, to, reason, clock.UtcNow);
             State = to;
             history.Add(change);
+            if (history.Count > MaxHistory) history.RemoveRange(0, history.Count - MaxHistory);
         }
         if (Changed is { } handlers)
         {

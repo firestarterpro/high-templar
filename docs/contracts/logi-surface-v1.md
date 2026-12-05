@@ -81,7 +81,9 @@ Body of `view.changed` for `lens` (sensitive):
            "continuesFromPrevious":true,"continuesToNext":false}]}
 ```
 
-- `live: true` while a take is still processing; cells then show raw text and are replaced when the transformed text lands (new `version`).
+- **When `live` is true (v1).** `live: true` means: *this exact take's raw text is durable and its rewrite is running now*. The host sets it only for the take the dictation engine is currently processing (identified by take id, not "the newest take"), only while that take is in the rewrite step. It is **false** for any older take (including the previous take while a new one is still being transcribed), for a take the owner pinned with `transcript.select`, and again as soon as the rewrite ends, whether it succeeded, failed or was cancelled. A change of `live` on the same text is published as a new `view.changed` lens event (the `textRef` is unchanged).
+- **v1 has no in-speech text.** Audio is cut into segments and each segment is transcribed once, whole, after it ends. While the owner is still speaking, and while a segment is being transcribed, there is no text for the new take: the lens keeps showing the previous take, unflagged (`live: false`), and `session.state` (`listening`, then `processing`) is the signal that something newer is coming. Raw text appears only after transcription, at the moment the rewrite starts (`live: true`); the transformed text replaces it when the rewrite lands (new `version`, `live: false`). Streaming or partial transcription is not built in v1; it is an owner product decision (a metered service and a new capability), not a protocol gap.
+- `protected` is not a wire field: a take dictated at, or refused for, a protected field is marked on the transcript itself (sticky, set when the take is first saved) and its lens cells show `•••` from the first lens event, including while the take is still being rewritten. If the flag appears after the text was already shown, the host republishes the lens with masked cells.
 - For `focus`, `anchor` is a `chunkId` and the server decides placement. The surface draws cells as given.
 
 ### 5.3 Selection
@@ -104,7 +106,7 @@ Subscribe with `view.subscribe {view, params}`, unsubscribe with `view.unsubscri
 | `takes` | up to 3: id, slot, captured, mode, transform result, insertion result, target label, `preview` (at most `previewChars`; `•••` for protected targets) | **yes** |
 | `lens` | section 5.2 | **yes** |
 | `selection` | textRef, anchorChunkId, activeChunkId, startIndex, endIndex, chunkCount | no |
-| `usage` | daily token and audio percentage, per-minute status, warning thresholds (from the adjustable caps) | no |
+| `usage` | daily token and audio percentage, warning thresholds (from the adjustable caps). **Per-minute status (RPM/TPM) is not implemented in v1**: only the daily meter exists, and per-minute limits are left to the provider's own rate-limit answers | no |
 
 ### 6.1 View snapshot shapes (implemented)
 
@@ -144,6 +146,9 @@ Not in v1 (deferred by owner decision): `prefix.lock`, `clipboard.allowOnce`. Cl
 
 ### 7.1 What is implemented, and how a host answer maps to a response (2026-12-05)
 
+- **`app.open` and `selection.open` only bring Command Center to the front in this build.** The optional `view`, `id` and `chunkId` fields are accepted and ignored: there is no deep link into a view, a take or a chunk yet. A surface must not promise more than "open High Templar".
+- **Field types.** Intent fields are read tolerantly. A number may arrive as a JSON number or as numeric text. `selection.transform {mode}` accepts the mode name, or the mode's numeric id as a number or as text (resolved to the name); an unknown numeric id, or a field of an unusable type (for example `delta: "x"`, `contract.major: {}`), answers `bad_request`. A malformed request never answers `internal`.
+- **Slow actions are acknowledged, not awaited.** `record.toggle` while a session is active starts the stop and answers at once with `{started:false, state}`; transcription, rewrite and insertion then report through the `session` view and `view.changed` events. (`selection.insert`, `selection.transform` and `transcript.*` still answer when finished.)
 - Implemented by High Templar: the surface intents listed in `hello.intents`, which include `transcript.select {id}` (the lens and `session.activeTranscriptId` follow the picked take until the next take finishes) and `transcript.transform {id, mode}` (re-runs the rewrite for that take; a failure keeps the previous text and answers `unavailable`).
 - **Not implemented:** `record.hold.start`, `record.hold.stop` (capability `record.hold` is `false`; the intents answer `unsupported`), `mode.arm`, `pack.set` (capability `false`). `selection.highlight` answers `unavailable`, never a silent success.
 - A host action that did not happen answers `{"ok":false,"code":...}`: `not_found` (unknown id), `bad_request` (missing or invalid field), `protected_target`, `unavailable`. `transcript.copy` and `transcript.insert` answer `ok:true` only when the outcome is `Confirmed`, `Unconfirmed` or `CopiedOnly`; `Held`, `Refused` and `Failed` answer `ok:false` with the outcome in the body.
@@ -161,5 +166,6 @@ Not in v1 (deferred by owner decision): `prefix.lock`, `clipboard.allowOnce`. Cl
 
 - Transcript text may cross the pipe only in `takes.preview` and `lens` cells, always with `sensitive: true`.
 - It must not be written to: either side's logs, High Templar diagnostics, the Logi plugin service (draw text into bitmaps; keep command display names generic), telemetry, crash dumps, repository files, or hardware evidence captures unless the owner authorizes a specific test. Tests and fixtures use synthetic text.
-- Protected or password targets (a take dictated at, or refused for, a protected field): `takes.preview` and lens cells show `•••`.
+- Protected or password targets (a take dictated at, or refused for, a protected field): `takes.preview` and lens cells show `•••`. The take carries a sticky protected mark from its first save, so this holds even before an insertion result exists, when the destination window has closed, and under hold-for-review and copy-only. `selection.insert` and `transcript.insert` refuse such a take (`protected_target`); no rewrite provider receives its text; the recovery log keeps no text for it. `selection.copy` and `transcript.copy` remain available as explicit owner actions.
+- Known limitations (v1): the text version token and chunk ids of a protected take are keyed with a per-process secret, so they do not reveal the words, but the number of chunks, pages and filled cells still reveals roughly how long a masked text is. A degradable destination whose protection could not be verified (`TargetProtectionUnverified`) is copy-only and is not masked, because "not verified" is not "known protected".
 - A High Templar setting **privacy blank** sends metadata only (no text) to all surfaces, for screen sharing.

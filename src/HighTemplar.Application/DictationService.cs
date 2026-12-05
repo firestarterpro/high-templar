@@ -8,6 +8,10 @@ public sealed record ModeInfo(DictationMode Mode, string Name, ModeTier Tier, in
 public sealed class DictationService(DictationCoordinator coordinator, ISettingsSource settings, ISettingsWriter writer)
 {
     public DictationState State => coordinator.Machine.State;
+    /// <summary>A session exists (arming, listening or processing), whatever the state machine currently shows.</summary>
+    public bool IsActive => coordinator.IsActive;
+    /// <summary>The take being processed right now, or null between takes. Lets a control surface tell the take being rewritten from an older one.</summary>
+    public Guid? CurrentTakeId => coordinator.CurrentTakeId;
 
     /// <summary>Raised on every dictation state change, on whatever thread caused it. Views marshal to their own thread.</summary>
     public event Action<StateChange> StateChanged { add => coordinator.Machine.Changed += value; remove => coordinator.Machine.Changed -= value; }

@@ -69,10 +69,14 @@ public sealed class FakeTransform(MemoryStore store) : ITransformProvider
     public Func<string, DictationMode, Task<string>> Behavior { get; set; } = (raw, _) => Task.FromResult(char.ToUpper(raw[0]) + raw[1..] + ".");
     public int Calls { get; private set; }
     public int StoredWhenCalled { get; private set; } = -1;
+    public string? LastRaw { get; private set; }
+    public DictationMode? LastMode { get; private set; }
+    public ContextPack? LastContext { get; private set; }
     public ProviderId Id => ProviderId.Groq;
-    public Task<string> TransformAsync(string raw, DictationMode mode, IReadOnlyList<string> hints, CancellationToken ct)
+    public Task<string> TransformAsync(string raw, DictationMode mode, IReadOnlyList<string> hints, ContextPack? context, CancellationToken ct)
     {
         Calls++;
+        (LastRaw, LastMode, LastContext) = (raw, mode, context);
         StoredWhenCalled = store.Items.Count;
         return Behavior(raw, mode);
     }
@@ -121,6 +125,24 @@ public sealed class FakeInsertion : IInsertionService
     }
 }
 
+public sealed class FakeOffline : IOfflineTranscriber
+{
+    public bool IsAvailable { get; set; } = true;
+    public string Text { get; set; } = "offline words";
+    public int Calls { get; private set; }
+    public ProviderId Id => ProviderId.OfflineWhisper;
+    public Task<string> TranscribeAsync(TranscriptionRequest request, CancellationToken ct) { Calls++; return Task.FromResult(Text); }
+}
+
+public sealed class MutableGlossary : IGlossarySource { public Glossary Current { get; set; } = Glossary.Empty; }
+
+public sealed class FakeClipboard(string? text) : IClipboardReader
+{
+    public string? Text { get; set; } = text;
+    public int Reads { get; private set; }
+    public Task<string?> ReadTextAsync(CancellationToken ct) { Reads++; return Task.FromResult(Text); }
+}
+
 public sealed class RecordingDiagnostics : IDiagnostics
 {
     public List<DiagnosticEvent> Events { get; } = [];
@@ -145,7 +167,13 @@ public sealed class Rig
     public FakeTargets Targets { get; } = new();
     public FakeInsertion Insertion { get; } = new();
     public RecordingDiagnostics Diagnostics { get; } = new();
-    public StaticSettings Settings { get; } = new(new DictationSettings { Mode = DictationMode.Clean, AutoMode = false });
+    public StaticSettings Settings { get; } = new(new DictationSettings { Mode = DictationMode.CopilotChat, AutoMode = false });
+    public UsageMeter Meter { get; }
+    public MutableGlossary Glossary { get; } = new();
+    public FakeClipboard Clipboard { get; } = new(null);
+    public FakeOffline Offline { get; } = new();
+    public bool UseOffline { get; set; }
+    public ModePipeline Pipeline { get; private set; } = null!;
     public RetryPolicy Retry { get; }
     public ScriptedAudio Mic { get; }
     public DictationCoordinator Coordinator { get; }
@@ -156,9 +184,12 @@ public sealed class Rig
     {
         Transform = new FakeTransform(Store);
         Retry = new RetryPolicy(Clock);
+        Meter = new UsageMeter(Clock);
         configure?.Invoke(this);
         Mic = new ScriptedAudio(script, onFrame?.Invoke(this), endsItself);
-        Coordinator = new DictationCoordinator(Mic, Stt, Transform, Store, Targets, Insertion, Settings, new DefaultModeResolver(), Diagnostics, Clock, Retry);
+        Pipeline = new ModePipeline(Transform, Retry, Glossary, Meter, Clock, Clipboard);
+        Coordinator = new DictationCoordinator(Mic, Stt, Pipeline, Store, Targets, Insertion, Settings, new DefaultModeResolver(), Diagnostics, Clock, Retry,
+            Meter, UseOffline ? Offline : null);
     }
 
     public static Scenario OneUtterance(Action<Rig> configure) => new(OneUtterance(), configure);

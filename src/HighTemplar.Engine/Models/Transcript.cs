@@ -17,6 +17,10 @@ public sealed record Transcript
     public TransformOutcome Transform { get; init; } = TransformOutcome.NotAttempted;
     public ReasonCode TransformReason { get; init; } = ReasonCode.None;
     public ProviderId Provider { get; init; } = ProviderId.None;
+    /// <summary>Who produced the rewrite: None means the local rules, not a model.</summary>
+    public ProviderId TransformProvider { get; init; } = ProviderId.None;
+    /// <summary>Full transcription when a spoken mode prefix was stripped from <see cref="RawText"/>.</summary>
+    public string? HeardText { get; init; }
     /// <summary>Display label of the destination app when known. Stored with the transcript, never written to diagnostics.</summary>
     public string TargetApp { get; init; } = "";
     public InsertionRecord? LastInsertion { get; init; }

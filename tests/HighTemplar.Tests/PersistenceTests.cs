@@ -179,7 +179,7 @@ public class MigrationTests
         Assert.Equal(mtime, File.GetLastWriteTimeUtc(env0.Source));
 
         var s = env0.Settings.Persisted;
-        Assert.Equal(DictationMode.Coding, s.Mode);
+        Assert.Equal(DictationMode.CodexAgent, s.Mode); // prototype Coding maps forward
         Assert.Equal(RecordingStyle.HandsFree, s.Style);
         Assert.False(s.SilenceStop);
         Assert.Equal((1800, 40000, 90000, 500, 70), (s.PauseMs, s.HardEndMs, s.IdleStopMs, s.GuardMs, s.Sensitivity));

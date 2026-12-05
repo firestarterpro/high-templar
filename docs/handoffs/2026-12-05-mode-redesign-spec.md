@@ -111,3 +111,11 @@ Decisions taken in this revision:
 - **Clipboard** is read only by modes that declare it, so choosing the mode is the consent; the HUD shows when it was used. A local guard masks strings that look like API keys, tokens or passwords before sending, and clipboard text is never written to diagnostics.
 - **Clipboard size cap:** the daily and per-minute token caps (200K and 8K) mean a "huge" clipboard cannot be sent whole. Default cap 1,500 tokens with a visible truncation notice; the owner can change it.
 - **Gemini multimodal single-pass audio (proposed in the owner's plan)** is not adopted yet. It would add a new provider, a new key and sending voice audio to Google, which conflicts with the standing "no paid or metered services" rule until verified, and a single call that returns only the final text would break the rule that the raw transcript is saved first. If adopted later it must return raw and final text separately (structured output) and sit behind the existing provider interfaces. Gemini limits, model id and cost are unverified.
+
+## Owner decisions, 2026-12-05
+- Fun-mode share is about 5%; no extra work needed.
+- Copilot builds the glossary generator: see `2026-12-05-copilot-glossary-generator-brief.md`.
+- Strict Record stays as a rules-only prefix mode.
+- Offline Whisper fallback and the rules-first pre-pass are approved and built.
+- Usage cap meter in the app with caps adjustable in settings (including the clipboard cap). Engine side is built (`UsageMeter`, `UsageCaps`, persisted `Caps`); the meter UI is Phase 5.
+- Optional Gemini provider, option (b): returns raw and final text separately. Not built. Model id, limits, cost and privacy are unverified and it conflicts with the no-metered-services rule until the owner decides.

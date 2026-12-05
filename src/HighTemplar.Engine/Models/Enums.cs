@@ -1,7 +1,9 @@
 namespace HighTemplar.Engine;
 
 /// <summary>Transformation modes carried over from the prototype. Numeric values match the prototype's persisted enum.</summary>
-public enum DictationMode { Raw = 0, Clean = 1, Shorthand = 2, PlainEnglish = 3, Formal = 4, Coding = 5, LlmLowUsage = 6, PromptBuilder = 7 }
+public enum DictationMode { Raw = 0, Clean = 1, Shorthand = 2, PlainEnglish = 3, Formal = 4, Coding = 5, LlmLowUsage = 6, PromptBuilder = 7,
+    // 2.0 modes (append only; 0-7 stay put because the prototype's saved state uses those numbers). 12 is reserved.
+    CodexAgent = 8, CopilotChat = 9, Handoff = 10, StrictRecord = 11, Tight = 13, ClipToText = 14, GroceryList = 15, FastText = 16, Banter = 17 }
 
 public enum RecordingStyle { Tap, Hold, HandsFree }
 
@@ -84,6 +86,8 @@ public enum ReasonCode
     EmptyTranscript = 400,
     PunctuationOnly,
     TransformFailed,
+    TransformValidationFailed,
+    DailyCapReached,
 
     // Insertion and clipboard
     InsertionFailed = 500,

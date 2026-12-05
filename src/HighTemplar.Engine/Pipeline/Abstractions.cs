@@ -55,7 +55,7 @@ public interface ITranscriptionProvider
 public interface ITransformProvider
 {
     ProviderId Id { get; }
-    Task<string> TransformAsync(string raw, DictationMode mode, IReadOnlyList<string> hints, CancellationToken ct);
+    Task<string> TransformAsync(string raw, DictationMode mode, IReadOnlyList<string> hints, ContextPack? context, CancellationToken ct);
 }
 
 public interface ITranscriptStore
@@ -80,7 +80,15 @@ public sealed record DictationSettings
     public InsertPreference InsertPreference { get; init; } = InsertPreference.InsertRawOnTransformFailure;
     public ClipboardPolicy ClipboardPolicy { get; init; } = ClipboardPolicy.KeepDictatedText;
     public IReadOnlyList<string> VocabularyHints { get; init; } = [];
+    public UsageCaps Caps { get; init; } = new();
+    public IReadOnlyList<StandingRule> StandingRules { get; init; } = [];
 }
+
+/// <summary>Phase 4 reads the text clipboard. Only called for modes that declare clipboard use.</summary>
+public interface IClipboardReader { Task<string?> ReadTextAsync(CancellationToken ct); }
+
+/// <summary>Local engine used when the cloud cannot be reached or is rate limited.</summary>
+public interface IOfflineTranscriber : ITranscriptionProvider { bool IsAvailable { get; } }
 
 public interface ISettingsSource { DictationSettings Current { get; } }
 
@@ -95,7 +103,7 @@ public interface IModeResolver { DictationMode Resolve(string raw, string target
 public sealed class DefaultModeResolver(PreferenceBook? book = null) : IModeResolver
 {
     public DictationMode Resolve(string raw, string targetApp, DictationSettings s) =>
-        ModeSelector.Select(raw, s.Mode, s.AutoMode, book, targetApp);
+        ModeCatalog.Canonical(ModeSelector.Select(raw, s.Mode, s.AutoMode, book, targetApp));
 }
 
 /// <summary>Provider choice and credentials. Implemented by the protected settings store; values are never logged.</summary>

@@ -20,6 +20,17 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(sp => new ProtectedTranscriptStore(
             new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Transcripts, sp.GetRequiredService<IBlobProtector>()), sp.GetRequiredService<IClock>()));
         services.TryAddSingleton<ITranscriptStore>(sp => sp.GetRequiredService<ProtectedTranscriptStore>());
+        services.TryAddSingleton(sp => new ProtectedGlossaryStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Glossary, sp.GetRequiredService<IBlobProtector>())));
+        services.TryAddSingleton<IGlossarySource>(sp => sp.GetRequiredService<ProtectedGlossaryStore>());
+        services.TryAddSingleton(sp =>
+        {
+            var store = new JsonUsageStore(sp.GetRequiredService<HighTemplarPaths>().Usage);
+            var meter = new UsageMeter(sp.GetRequiredService<IClock>());
+            meter.Load(store.Load());
+            meter.Changed += () => store.Save(meter.History);
+            return meter;
+        });
+        services.TryAddSingleton<IUsageMeter>(sp => sp.GetRequiredService<UsageMeter>());
         services.TryAddSingleton<IDiagnostics>(sp => new JsonLinesDiagnostics(sp.GetRequiredService<HighTemplarPaths>().Logs, sp.GetRequiredService<IClock>()));
         services.TryAddSingleton(sp => new PrototypeStateMigrator(sp.GetRequiredService<IBlobProtector>(), sp.GetRequiredService<HighTemplarPaths>(),
             HighTemplarPaths.PrototypeStatePath(), sp.GetRequiredService<IClock>()));

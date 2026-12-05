@@ -92,11 +92,11 @@ public class GroqProviderTests
     public async Task Rewrite_uses_the_text_model_and_rejects_incomplete_output()
     {
         var ok = new StubHandler(_ => Http.Json("""{"choices":[{"finish_reason":"stop","message":{"content":" Fixed. "}}]}"""));
-        Assert.Equal("Fixed.", await new GroqTransformProvider(new HttpClient(ok), new Settings()).TransformAsync("fixed", DictationMode.Clean, [], default));
+        Assert.Equal("Fixed.", await new GroqTransformProvider(new HttpClient(ok), new Settings()).TransformAsync("fixed", DictationMode.Clean, [], null, default));
         Assert.Contains("openai/gpt-oss-20b", ok.Bodies.Single());
 
         var cut = new StubHandler(_ => Http.Json("""{"choices":[{"finish_reason":"length","message":{"content":"Fix"}}]}"""));
-        var e = await Assert.ThrowsAsync<ProviderException>(() => new GroqTransformProvider(new HttpClient(cut), new Settings()).TransformAsync("x", DictationMode.Clean, [], default));
+        var e = await Assert.ThrowsAsync<ProviderException>(() => new GroqTransformProvider(new HttpClient(cut), new Settings()).TransformAsync("x", DictationMode.Clean, [], null, default));
         Assert.Equal(ReasonCode.ProviderBadResponse, e.Reason);
     }
 
@@ -104,7 +104,7 @@ public class GroqProviderTests
     public async Task Raw_mode_returns_the_input_without_a_request()
     {
         var h = new StubHandler(_ => Http.Json("{}"));
-        Assert.Equal("as is", await new GroqTransformProvider(new HttpClient(h), new Settings()).TransformAsync("as is", DictationMode.Raw, [], default));
+        Assert.Equal("as is", await new GroqTransformProvider(new HttpClient(h), new Settings()).TransformAsync("as is", DictationMode.Raw, [], null, default));
         Assert.Empty(h.Requests);
     }
 }
@@ -198,9 +198,10 @@ public class CompositionTests
 
         var dictation = provider.GetRequiredService<DictationService>();
         Assert.Equal(DictationState.Idle, dictation.State);
-        Assert.Equal(8, dictation.ListModes().Count);
-        dictation.SelectMode(DictationMode.Coding);
-        Assert.Contains(dictation.ListModes(), m => m.IsCurrent && m.Mode == DictationMode.Coding);
+        Assert.Equal(11, dictation.ListModes().Count); // 6 console modes + 5 spoken-prefix modes
+        Assert.Equal([1, 2, 3, 4, 5, 6], dictation.ListModes().Where(m => m.Tier == ModeTier.Core).Select(m => m.Slot));
+        dictation.SelectMode(DictationMode.Tight);
+        Assert.Contains(dictation.ListModes(), m => m.IsCurrent && m.Mode == DictationMode.Tight);
         Assert.NotNull(provider.GetRequiredService<TranscriptUseCases>());
         Assert.Empty(await provider.GetRequiredService<TranscriptUseCases>().ListAsync());
         Assert.IsType<RoutingTranscriptionProvider>(provider.GetRequiredService<ITranscriptionProvider>());

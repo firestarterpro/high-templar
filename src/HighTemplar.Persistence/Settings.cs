@@ -25,12 +25,15 @@ public sealed record PersistedSettings
     public bool EmojiEnabled { get; init; }
     public LearningLevel Learning { get; init; } = LearningLevel.High;
     public List<Preference> Preferences { get; init; } = [];
+    /// <summary>Adjustable caps shown by the in-app cap meter, including the clipboard excerpt limit.</summary>
+    public UsageCaps Caps { get; init; } = new();
+    public List<StandingRule> StandingRules { get; init; } = [];
 
     public DictationSettings ToDictationSettings() => new()
     {
         Style = Style, SilenceStop = SilenceStop, PauseMs = PauseMs, HardEndMs = HardEndMs, IdleStopMs = IdleStopMs,
         Sensitivity = Sensitivity, InputDevice = InputDevice, Mode = Mode, AutoMode = AutoMode,
-        InsertPreference = InsertPreference, ClipboardPolicy = ClipboardPolicy,
+        InsertPreference = InsertPreference, ClipboardPolicy = ClipboardPolicy, Caps = Caps, StandingRules = StandingRules,
         VocabularyHints = Preferences.Where(p => p.Kind == PreferenceKind.Vocabulary && p.Active).Select(p => p.Value).Distinct().Take(12).ToList()
     };
 }

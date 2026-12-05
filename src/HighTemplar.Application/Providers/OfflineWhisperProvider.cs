@@ -38,10 +38,11 @@ public sealed class SystemProcessRunner : IProcessRunner
 }
 
 /// <summary>Port of the prototype's offline whisper.cpp path (whisper-cli.exe plus ggml-base.en.bin in an Offline folder).</summary>
-public sealed class OfflineWhisperProvider(string offlineFolder, IProcessRunner runner) : ITranscriptionProvider
+public sealed class OfflineWhisperProvider(string offlineFolder, IProcessRunner runner) : IOfflineTranscriber
 {
     string Engine => Path.Combine(offlineFolder, "whisper-cli.exe");
     string Model => Path.Combine(offlineFolder, "ggml-base.en.bin");
+    public bool IsAvailable => Installed;
     public bool Installed => File.Exists(Engine) && File.Exists(Model);
     public ProviderId Id => ProviderId.OfflineWhisper;
 

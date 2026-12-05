@@ -3,7 +3,7 @@ using System.Threading.Channels;
 namespace HighTemplar.Engine;
 
 public sealed record TakeResult(Guid TakeId, Guid SessionId, TakeOutcome Outcome, ReasonCode Reason, Transcript? Transcript,
-    InsertionOutcome Insertion, InsertionStrategy Strategy, int Retries, long DurationMs);
+    InsertionOutcome Insertion, InsertionStrategy Strategy, int Retries, long DurationMs, bool UsedOfflineFallback = false);
 
 public sealed record SessionResult(Guid SessionId, RecordingStyle Style, ReasonCode EndReason, IReadOnlyList<TakeResult> Takes);
 
@@ -32,7 +32,9 @@ public sealed class DictationCoordinator
 
     readonly IAudioSource audio;
     readonly ITranscriptionProvider transcription;
-    readonly ITransformProvider transformer;
+    readonly ModePipeline pipeline;
+    readonly IUsageMeter meter;
+    readonly IOfflineTranscriber? offline;
     readonly ITranscriptStore store;
     readonly ITargetService targets;
     readonly IInsertionService insertion;
@@ -45,12 +47,13 @@ public sealed class DictationCoordinator
     Session? session;
     Guid? currentTake;
 
-    public DictationCoordinator(IAudioSource audio, ITranscriptionProvider transcription, ITransformProvider transformer,
+    public DictationCoordinator(IAudioSource audio, ITranscriptionProvider transcription, ModePipeline pipeline,
         ITranscriptStore store, ITargetService targets, IInsertionService insertion, ISettingsSource settings,
-        IModeResolver modes, IDiagnostics diagnostics, IClock clock, RetryPolicy retry)
+        IModeResolver modes, IDiagnostics diagnostics, IClock clock, RetryPolicy retry, IUsageMeter? meter = null, IOfflineTranscriber? offline = null)
     {
-        (this.audio, this.transcription, this.transformer, this.store, this.targets, this.insertion) =
-            (audio, transcription, transformer, store, targets, insertion);
+        (this.audio, this.transcription, this.pipeline, this.store, this.targets, this.insertion) =
+            (audio, transcription, pipeline, store, targets, insertion);
+        (this.meter, this.offline) = (meter ?? new NullUsageMeter(), offline);
         (this.settings, this.modes, this.diagnostics, this.clock, this.retry) = (settings, modes, diagnostics, clock, retry);
         Machine = new DictationStateMachine(clock);
         Machine.Changed += c => Emit(new DiagnosticEvent
@@ -223,7 +226,7 @@ public sealed class DictationCoordinator
                 RetryCount = retries, DurationMs = ms, TargetClass = s.Target.Class, Insertion = ins, Strategy = strategy,
                 Transform = t?.Transform ?? TransformOutcome.NotAttempted, Provider = t?.Provider ?? ProviderId.None, LogiCommandId = s.LogiCommandId
             });
-            return new TakeResult(takeId, s.Id, outcome, reason, t, ins, strategy, retries, ms);
+            return new TakeResult(takeId, s.Id, outcome, reason, t, ins, strategy, retries, ms, t?.Provider == ProviderId.OfflineWhisper && transcription.Id != ProviderId.OfflineWhisper);
         }
 
         try
@@ -235,24 +238,44 @@ public sealed class DictationCoordinator
             Machine.Transition(DictationState.Transcribing);
             byte[] wav = Wav.Encode(segment.Samples, segment.SampleRate);
             RetryOutcome<string> stt;
-            try { stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct); }
+            var sttProvider = transcription.Id;
+            bool fellBack = false;
+            try
+            {
+                stt = await retry.ExecuteAsync(c => transcription.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                meter.RecordSpeech(stt.Attempts, segment.DurationMs / 1000.0 * stt.Attempts, stt.Reason == ReasonCode.ProviderRateLimited);
+                // Offline fallback: only when the cloud is rate limited or unreachable, never in parallel with it.
+                if (!stt.Ok && offline is { IsAvailable: true } && transcription.Id != ProviderId.OfflineWhisper
+                    && stt.Reason is ReasonCode.ProviderRateLimited or ReasonCode.ProviderTimeout or ReasonCode.ProviderUnavailable or ReasonCode.ProviderNetwork)
+                {
+                    var cloudReason = stt.Reason;
+                    int cloudRetries = stt.Retries;
+                    var local = await retry.ExecuteAsync(c => offline.TranscribeAsync(new(wav, cfg.VocabularyHints), c), ct);
+                    if (local.Ok) { stt = local with { Attempts = local.Attempts + cloudRetries + 1 }; sttProvider = ProviderId.OfflineWhisper; fellBack = true; }
+                    Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = ProviderId.OfflineWhisper,
+                        RetryCount = local.Retries, Reason = cloudReason, UsedFallback = true });
+                }
+            }
             finally { Array.Clear(wav); }
             retries += stt.Retries;
-            Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = transcription.Id,
-                RetryCount = stt.Retries, Reason = stt.Reason, DurationMs = (long)(clock.UtcNow - started).TotalMilliseconds });
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.TranscriptionResult, SessionId = s.Id, TakeId = takeId, Provider = sttProvider,
+                RetryCount = stt.Retries, Reason = stt.Reason, DurationMs = (long)(clock.UtcNow - started).TotalMilliseconds, UsedFallback = fellBack });
             if (!stt.Ok) return Finish(TakeOutcome.Failed, stt.Reason);
 
             // 2. Empty or punctuation-only takes are never stored as transcripts or inserted.
-            string raw = stt.Value!.Trim();
-            var hygiene = TextHygiene.Check(raw);
+            string heard = stt.Value!.Trim();
+            var hygiene = TextHygiene.Check(heard);
             if (hygiene != ReasonCode.None) return Finish(TakeOutcome.NothingToInsert, hygiene);
+            // A spoken prefix ("Grocery: ...") picks the mode and is not part of the content.
+            var routed = PrefixRouter.Route(heard);
+            string raw = routed?.Remainder ?? heard;
 
             // 3. Durable before any rewrite or insertion.
-            var mode = modes.Resolve(raw, s.Target.AppLabel, cfg);
+            var mode = routed?.Mode ?? modes.Resolve(raw, s.Target.AppLabel, cfg);
             var transcript = new Transcript
             {
                 Id = Guid.NewGuid(), TakeId = takeId, Captured = clock.UtcNow, RawText = raw, Mode = mode,
-                Provider = transcription.Id, TargetApp = s.Target.AppLabel
+                Provider = sttProvider, TargetApp = s.Target.AppLabel, HeardText = routed is null ? null : heard
             };
             try { await store.SaveAsync(transcript, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -264,19 +287,12 @@ public sealed class DictationCoordinator
 
             // 4. Optional rewrite. A failure keeps the raw transcript untouched.
             Machine.Transition(DictationState.Transforming);
-            if (mode == DictationMode.Raw)
-                transcript = transcript with { Transform = TransformOutcome.Skipped };
-            else
-            {
-                var tf = await retry.ExecuteAsync(c => transformer.TransformAsync(raw, mode, cfg.VocabularyHints, c), ct);
-                retries += tf.Retries;
-                bool useful = tf.Ok && TextHygiene.IsInsertable(tf.Value);
-                transcript = useful
-                    ? transcript with { TransformedText = tf.Value!.Trim(), Transform = TransformOutcome.Succeeded }
-                    : transcript with { Transform = TransformOutcome.Failed, TransformReason = tf.Ok ? ReasonCode.TransformFailed : tf.Reason };
-                Emit(new DiagnosticEvent { Kind = DiagnosticKind.TransformResult, SessionId = s.Id, TakeId = takeId, Provider = transformer.Id,
-                    Transform = transcript.Transform, RetryCount = tf.Retries, Reason = transcript.TransformReason });
-            }
+            var rewrite = await pipeline.RunAsync(new ModeRequest(raw, mode, s.Target, cfg, s.Id, takeId), ct);
+            retries += rewrite.Retries;
+            transcript = transcript with { Mode = rewrite.EffectiveMode, Transform = rewrite.Outcome, TransformReason = rewrite.Reason,
+                TransformedText = rewrite.Outcome == TransformOutcome.Succeeded ? rewrite.Text : null, TransformProvider = rewrite.By };
+            Emit(new DiagnosticEvent { Kind = DiagnosticKind.TransformResult, SessionId = s.Id, TakeId = takeId, Provider = rewrite.By,
+                Transform = rewrite.Outcome, RetryCount = rewrite.Retries, Reason = rewrite.Reason, ClipboardUsed = rewrite.Pack.ClipboardUsed });
             transcript = await Update(s, transcript, ct);
 
             // 5. Decide what to do with it.

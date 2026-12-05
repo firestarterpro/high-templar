@@ -24,7 +24,18 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(sp => new OfflineWhisperProvider(offlineFolder ?? Path.Combine(AppContext.BaseDirectory, "Offline"), sp.GetRequiredService<IProcessRunner>()));
         services.TryAddSingleton<ITranscriptionProvider, RoutingTranscriptionProvider>();
         services.TryAddSingleton<ITransformProvider>(sp => sp.GetRequiredService<GroqTransformProvider>());
-        services.TryAddSingleton<DictationCoordinator>();
+        services.TryAddSingleton<IOfflineTranscriber>(sp => sp.GetRequiredService<OfflineWhisperProvider>());
+        services.TryAddSingleton<IGlossarySource, EmptyGlossarySource>();
+        services.TryAddSingleton<UsageMeter>(sp => new UsageMeter(sp.GetRequiredService<IClock>()));
+        services.TryAddSingleton<IUsageMeter>(sp => sp.GetRequiredService<UsageMeter>());
+        services.TryAddSingleton(sp => new ModePipeline(sp.GetRequiredService<ITransformProvider>(), sp.GetRequiredService<RetryPolicy>(),
+            sp.GetRequiredService<IGlossarySource>(), sp.GetRequiredService<IUsageMeter>(), sp.GetRequiredService<IClock>(),
+            sp.GetService<IClipboardReader>(), sp.GetService<PreferenceBook>()));
+        services.TryAddSingleton(sp => new DictationCoordinator(sp.GetRequiredService<IAudioSource>(), sp.GetRequiredService<ITranscriptionProvider>(),
+            sp.GetRequiredService<ModePipeline>(), sp.GetRequiredService<ITranscriptStore>(), sp.GetRequiredService<ITargetService>(),
+            sp.GetRequiredService<IInsertionService>(), sp.GetRequiredService<ISettingsSource>(), sp.GetRequiredService<IModeResolver>(),
+            sp.GetRequiredService<IDiagnostics>(), sp.GetRequiredService<IClock>(), sp.GetRequiredService<RetryPolicy>(),
+            sp.GetRequiredService<IUsageMeter>(), sp.GetService<IOfflineTranscriber>()));
         services.TryAddSingleton<DictationService>();
         services.TryAddSingleton<TranscriptUseCases>();
         return services;

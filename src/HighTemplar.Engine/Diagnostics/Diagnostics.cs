@@ -29,6 +29,10 @@ public sealed record DiagnosticEvent
     public TakeOutcome? Outcome { get; init; }
     public ReasonCode Reason { get; init; }
     public ReasonCode ClipboardReason { get; init; }
+    /// <summary>The cloud transcription failed and the offline engine was used.</summary>
+    public bool UsedFallback { get; init; }
+    /// <summary>A clipboard excerpt was sent with the rewrite (the content is never recorded).</summary>
+    public bool ClipboardUsed { get; init; }
     /// <summary>Correlates a take with the Logi Cool J command that started it (Phase 6).</summary>
     public Guid? LogiCommandId { get; init; }
 }

@@ -2,7 +2,7 @@ using HighTemplar.Engine;
 
 namespace HighTemplar.Application;
 
-public sealed record ModeInfo(DictationMode Mode, string Name, bool IsCurrent);
+public sealed record ModeInfo(DictationMode Mode, string Name, ModeTier Tier, int Slot, string[] Prefixes, bool UsesClipboard, bool IsCurrent);
 
 /// <summary>Use cases for recording and modes. Hotkeys, the palette and Logi Cool J all call these, never the coordinator directly.</summary>
 public sealed class DictationService(DictationCoordinator coordinator, ISettingsSource settings, ISettingsWriter writer)
@@ -36,7 +36,8 @@ public sealed class DictationService(DictationCoordinator coordinator, ISettings
     public Task<SessionResult?> CancelAsync() => coordinator.CancelAsync();
 
     public IReadOnlyList<ModeInfo> ListModes() =>
-        Enum.GetValues<DictationMode>().Select(m => new ModeInfo(m, m.ToString(), m == settings.Current.Mode)).ToList();
+        ModeCatalog.Visible.Select(m => new ModeInfo(m.Mode, m.Name, m.Tier, m.Slot, m.Prefixes, m.UsesClipboard,
+            m.Mode == ModeCatalog.Canonical(settings.Current.Mode))).ToList();
 
     public void SelectMode(DictationMode mode) => writer.SetMode(mode);
 }

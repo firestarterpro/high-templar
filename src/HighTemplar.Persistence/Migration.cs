@@ -95,7 +95,7 @@ public sealed class PrototypeStateMigrator(IBlobProtector protector, HighTemplar
                 if (h.TryGetProperty("Versions", out var vs) && vs.ValueKind == JsonValueKind.Array && vs.GetArrayLength() > 0)
                 {
                     var last = vs[vs.GetArrayLength() - 1];
-                    if (last.TryGetProperty("Mode", out var m) && m.ValueKind == JsonValueKind.Number) mode = (DictationMode)m.GetInt32();
+                    if (last.TryGetProperty("Mode", out var m) && m.ValueKind == JsonValueKind.Number) mode = ModeCatalog.Canonical((DictationMode)m.GetInt32());
                     if (mode != DictationMode.Raw && last.TryGetProperty("Text", out var tx) && tx.ValueKind == JsonValueKind.String
                         && TextHygiene.IsInsertable(tx.GetString()) && tx.GetString() != raw) transformed = tx.GetString();
                 }
@@ -115,7 +115,7 @@ public sealed class PrototypeStateMigrator(IBlobProtector protector, HighTemplar
             Style = Bool("Continuous", true) ? RecordingStyle.HandsFree : RecordingStyle.Tap,
             SilenceStop = Bool("SilenceStop", true), PauseMs = Int("PauseMs", 1600), HardEndMs = Int("HardEndMs", 45000),
             IdleStopMs = Int("IdleStopMs", 60000), GuardMs = Int("GuardMs", 1000), Sensitivity = Int("Sensitivity", 88),
-            InputDevice = Str("InputDevice"), Mode = (DictationMode)Math.Clamp(Int("Last", 1), 0, 7), AutoMode = Bool("Auto", true),
+            InputDevice = Str("InputDevice"), Mode = ModeCatalog.Canonical((DictationMode)Math.Clamp(Int("Last", 1), 0, 7)), AutoMode = Bool("Auto", true),
             Learning = (LearningLevel)Math.Clamp(Int("Learning", 3), 0, 3), UseOffline = Bool("UseOffline", false),
             Shortcut = shortcut is >= 112 and <= 135 ? $"F{shortcut - 111}" : $"VK_{shortcut}",
             GroqApiKey = Str("Key"), Sounds = Bool("Sounds", true), EmojiEnabled = Bool("EmojiEnabled", false),

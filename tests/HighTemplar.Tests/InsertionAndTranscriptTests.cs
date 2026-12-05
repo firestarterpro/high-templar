@@ -241,7 +241,7 @@ public class TranscriptUseCaseTests
         var rig = new Rig([], configure);
         var t = new Transcript { Id = Guid.NewGuid(), TakeId = Guid.NewGuid(), Captured = rig.Clock.UtcNow, RawText = "raw words", TransformedText = "Raw words.", Mode = DictationMode.Clean, Transform = TransformOutcome.Succeeded };
         await rig.Store.SaveAsync(t, default);
-        var use = new TranscriptUseCases(new RecentTranscripts(rig.Store), rig.Store, rig.Transform, rig.Retry, rig.Insertion, rig.Targets, rig.Settings, rig.Clock, rig.Diagnostics);
+        var use = new TranscriptUseCases(new RecentTranscripts(rig.Store), rig.Store, rig.Pipeline, rig.Insertion, rig.Targets, rig.Settings, rig.Clock, rig.Diagnostics);
         return new(rig, use, t);
     }
 
@@ -261,7 +261,7 @@ public class TranscriptUseCaseTests
         c.Rig.Transform.Behavior = (raw, mode) => Task.FromResult($"{mode}:{raw}");
         var r = await c.Use.RetransformAsync(c.T.Id, DictationMode.Coding);
         Assert.True(r.Ok);
-        Assert.Equal("Coding:raw words", c.Rig.Store.Items.Single().TransformedText);
+        Assert.Equal("CodexAgent:raw words", c.Rig.Store.Items.Single().TransformedText);
         Assert.Equal("raw words", c.Rig.Store.Items.Single().RawText);
     }
 
@@ -270,7 +270,7 @@ public class TranscriptUseCaseTests
     {
         var c = await Make(r => { });
         c.Rig.Transform.Behavior = (_, _) => throw ProviderErrors.FromHttpStatus(401);
-        var r = await c.Use.RetransformAsync(c.T.Id, DictationMode.Formal);
+        var r = await c.Use.RetransformAsync(c.T.Id, DictationMode.Tight);
         Assert.False(r.Ok);
         var stored = c.Rig.Store.Items.Single();
         Assert.Equal("raw words", stored.RawText);

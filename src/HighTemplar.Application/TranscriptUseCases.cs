@@ -3,7 +3,7 @@ using HighTemplar.Engine;
 namespace HighTemplar.Application;
 
 /// <summary>Actions available on each of the last three transcripts, shared by every control surface.</summary>
-public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStore store, ITransformProvider transformer, RetryPolicy retry,
+public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStore store, ModePipeline pipeline,
     IInsertionService insertion, ITargetService targets, ISettingsSource settings, IClock clock, IDiagnostics diagnostics)
 {
     public Task<IReadOnlyList<TranscriptSummary>> ListAsync(CancellationToken ct = default) => recent.SummariesAsync(ct);
@@ -29,20 +29,17 @@ public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStor
         var found = await Find(id, ct);
         if (!found.Ok) return found;
         var t = found.Value! with { Mode = mode ?? found.Value!.Mode };
-        if (t.Mode == DictationMode.Raw)
+        var outcome = await pipeline.RunAsync(new ModeRequest(t.RawText, t.Mode, new TargetInfo { AppLabel = t.TargetApp }, settings.Current, Guid.Empty, t.TakeId), ct);
+        bool useful = outcome.Outcome is TransformOutcome.Succeeded or TransformOutcome.Skipped;
+        t = outcome.Outcome switch
         {
-            t = t with { TransformedText = null, Transform = TransformOutcome.Skipped, TransformReason = ReasonCode.None };
-            await store.SaveAsync(t, ct);
-            return Result<Transcript>.Success(t);
-        }
-        var outcome = await retry.ExecuteAsync(c => transformer.TransformAsync(t.RawText, t.Mode, settings.Current.VocabularyHints, c), ct);
-        bool useful = outcome.Ok && TextHygiene.IsInsertable(outcome.Value);
-        t = useful
-            ? t with { TransformedText = outcome.Value!.Trim(), Transform = TransformOutcome.Succeeded, TransformReason = ReasonCode.None }
-            : t with { Transform = TransformOutcome.Failed, TransformReason = outcome.Ok ? ReasonCode.TransformFailed : outcome.Reason };
+            TransformOutcome.Succeeded => t with { Mode = outcome.EffectiveMode, TransformedText = outcome.Text, Transform = TransformOutcome.Succeeded, TransformReason = ReasonCode.None, TransformProvider = outcome.By },
+            TransformOutcome.Skipped => t with { Mode = outcome.EffectiveMode, TransformedText = null, Transform = TransformOutcome.Skipped, TransformReason = ReasonCode.None },
+            _ => t with { Transform = TransformOutcome.Failed, TransformReason = outcome.Reason }
+        };
         await store.SaveAsync(t, ct);
         diagnostics.Record(new DiagnosticEvent { Timestamp = clock.UtcNow, Kind = DiagnosticKind.TransformResult, TakeId = t.TakeId,
-            Provider = transformer.Id, Transform = t.Transform, RetryCount = outcome.Retries, Reason = t.TransformReason });
+            Provider = outcome.By, Transform = t.Transform, RetryCount = outcome.Retries, Reason = t.TransformReason });
         return useful ? Result<Transcript>.Success(t) : Result<Transcript>.Fail(t.TransformReason, "The rewrite failed; the raw and previous text are kept.");
     }
 

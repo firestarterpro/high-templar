@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Phase 5 view models: plain net8.0 so they build and test off Windows. No UI types here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />
+    <ProjectReference Include="..\HighTemplar.Application\HighTemplar.Application.csproj" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+</Project>

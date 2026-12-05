@@ -11,24 +11,39 @@ public sealed partial class MainWindow : Window
 {
     readonly CommandCenterViewModel vm;
     bool refreshing;
+    int mirrorQueued;
+    // The take list as last shown, with the id behind every row. Clicks resolve against this, never against the live collection.
+    TakeListSnapshot shown = TakeListSnapshot.Empty;
 
     public MainWindow(CommandCenterViewModel viewModel)
     {
         vm = viewModel;
         InitializeComponent();
-        vm.PropertyChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
-        vm.Usage.PropertyChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
-        vm.Modes.CollectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
-        vm.Takes.CollectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Mirror);
+        vm.PropertyChanged += (_, _) => RequestMirror();
+        vm.Usage.PropertyChanged += (_, _) => RequestMirror();
+        vm.Modes.CollectionChanged += (_, _) => RequestMirror();
+        vm.Takes.CollectionChanged += (_, _) => RequestMirror();
+    }
+
+    /// <summary>Many change events in a row (a refresh adds rows one by one) cost one rebuild.</summary>
+    void RequestMirror()
+    {
+        if (Interlocked.Exchange(ref mirrorQueued, 1) == 1) return;
+        if (!DispatcherQueue.TryEnqueue(Mirror)) Interlocked.Exchange(ref mirrorQueued, 0);
     }
 
     void Mirror()
     {
+        Interlocked.Exchange(ref mirrorQueued, 0);
         refreshing = true;
+        var selected = SelectedTake();
         StatusText.Text = vm.Status;
-        ModesList.ItemsSource = vm.Modes.ToList();
-        ModesList.SelectedItem = vm.Modes.FirstOrDefault(m => m.IsCurrent);
-        TakesList.ItemsSource = vm.Takes.Select(t => $"{t.Slot}  {t.Captured.LocalDateTime:t}  {t.Mode}  {t.LastInsertion}").ToList();
+        var modes = vm.Modes.ToList();
+        ModesList.ItemsSource = modes;
+        ModesList.SelectedItem = modes.FirstOrDefault(m => m.IsCurrent);
+        shown = TakeListSnapshot.From(vm.Takes.ToList());
+        TakesList.ItemsSource = shown.Rows;
+        if (selected is { } id && shown.IndexOf(id) is >= 0 and var row) TakesList.SelectedIndex = row; // keep the user's selection across a refresh
         UsageSummary.Text = vm.Usage.Summary;
         AudioBar.Value = vm.Usage.AudioPercent;
         TokenBar.Value = vm.Usage.TextTokenPercent;
@@ -41,7 +56,7 @@ public sealed partial class MainWindow : Window
     {
         if (!refreshing && ModesList.SelectedItem is ModeInfo m) await vm.SelectModeAsync(m.Mode);
     }
-    Guid? SelectedTake() => TakesList.SelectedIndex is >= 0 and var i && i < vm.Takes.Count ? vm.Takes[i].Id : null;
+    Guid? SelectedTake() => shown.IdAt(TakesList.SelectedIndex);
     async void OnCopy(object s, RoutedEventArgs e) { if (SelectedTake() is { } id) await vm.CopyTakeAsync(id); }
     async void OnCopyRaw(object s, RoutedEventArgs e) { if (SelectedTake() is { } id) await vm.CopyTakeAsync(id, raw: true); }
     async void OnInsert(object s, RoutedEventArgs e) { if (SelectedTake() is { } id) await vm.InsertTakeAsync(id); }

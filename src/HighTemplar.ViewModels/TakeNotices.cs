@@ -29,6 +29,18 @@ public static class TakeNotices
             _ => null
         };
 
+    /// <summary>
+    /// Why a start was refused (the session never began, so no take or session result will arrive). Null when nothing needs saying
+    /// (a plain cancel). Fixed texts only: nothing from the exception that caused it.
+    /// </summary>
+    public static string? DescribeStartFailure(ReasonCode reason) => reason switch
+    {
+        ReasonCode.None or ReasonCode.Cancelled => null,
+        ReasonCode.AudioDeviceUnavailable => "No microphone could be opened. Check that one is connected and that Windows allows desktop apps to use it.",
+        ReasonCode.AlreadyRunning => "Dictation is already running. If hold-to-talk started it, release the key to stop.",
+        _ => $"Dictation could not start ({reason}). Open Diagnostics for details."
+    };
+
     static string FailedMessage(ReasonCode reason) => reason switch
     {
         ReasonCode.ProviderNotConfigured => "No Groq key is set. Open Settings, paste your key and Save, or turn on offline transcription.",

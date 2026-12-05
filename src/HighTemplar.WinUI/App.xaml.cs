@@ -25,15 +25,42 @@ public partial class App : Microsoft.UI.Xaml.Application
     TrayIcon? tray;
     SurfacePipeServer? surface;
     CuePlayer? cues;
-    bool quitRequested;
-    DictationState lastState;
+    FlaUiaProbe? probe;
+    CommandCenterViewModel? shellVm;
+    bool quitRequested, quitting;
 
-    public App() => InitializeComponent();
+    static readonly Lazy<RollingTraceLog?> SurfaceTraceLog = new(() => OpenLog("surface-trace.log"));
+    static readonly Lazy<RollingTraceLog?> UiErrorLog = new(() => OpenLog("ui-errors.log"));
+
+    public App()
+    {
+        InitializeComponent();
+        UnhandledException += OnUnhandledException;
+    }
+
+    /// <summary>
+    /// An exception thrown inside a UI callback (a dispatcher item, an event handler) must become a log line and a notice, not the end of the
+    /// process: the tray, HUD and hotkeys are what the user relies on. Only the exception type and HRESULT are logged, never its message.
+    /// </summary>
+    void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        try { UiErrorLog.Value?.Write($"{DateTimeOffset.Now:O} {e.Exception?.GetType().Name ?? "Unknown"} 0x{e.Exception?.HResult ?? 0:X8}"); } catch (Exception) { }
+        try { shellVm?.ShowNotice("Something went wrong in the window. Dictation keeps running; details are in the logs folder (ui-errors.log)."); } catch (Exception) { }
+    }
+
+    static RollingTraceLog? OpenLog(string fileName)
+    {
+        try { return new RollingTraceLog(Path.Combine(HighTemplarPaths.ForCurrentUser().Logs, fileName)); }
+        catch (Exception) { return null; }
+    }
 
     /// <summary>Adapts DictationService hold start and stop (Result values are reported through the HUD state, not thrown).</summary>
     sealed class HoldAdapter(DictationService service) : IHoldDictation
     {
         public async Task HoldStartAsync() => await service.HoldStartAsync();
+        /// <summary>Carries the refusal reason (no microphone, permission) to the hold controller, which reports it.</summary>
+        public async Task<Result<Guid>> TryHoldStartAsync() => await service.HoldStartAsync();
         public Task HoldStopAsync() => service.HoldStopAsync();
     }
 
@@ -52,7 +79,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         var services = new ServiceCollection();
         services.AddHighTemplarPersistence();
         services.AddHighTemplarApplication();
-        services.AddHighTemplarWindows(new FlaUiaProbe());
+        probe = new FlaUiaProbe();
+        services.AddHighTemplarWindows(probe);
         services.AddHighTemplarShell(k => KeyNames.TryParse(k, out _));
         Services = services.BuildServiceProvider();
 
@@ -68,12 +96,14 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception e) { startupNotice = $"Could not import the old settings ({e.GetType().Name})."; }
 
         var vm = Services.GetRequiredService<CommandCenterViewModel>();
+        shellVm = vm;
         var settings = Services.GetRequiredService<ISettingsSource>();
         var trayVm = Services.GetRequiredService<TrayViewModel>();
         main = new MainWindow(vm);
         hud = new HudWindow(vm.Hud);
         cues = new CuePlayer(Path.Combine(AppContext.BaseDirectory, "Assets"));
-        vm.Attach();
+        // Engine events arrive on pool threads; the view model posts them to this UI queue before touching anything.
+        vm.Attach(work => main.DispatcherQueue.TryEnqueue(() => work()));
         main.Activate();
         await vm.RefreshAsync();
         var persisted = Services.GetRequiredService<ProtectedSettingsStore>();
@@ -89,14 +119,17 @@ public partial class App : Microsoft.UI.Xaml.Application
             main.AppWindow.Hide();
         };
 
-        // Start and stop cues, driven by state changes so hotkey, hold and silence-stop all play them.
-        Services.GetRequiredService<IDictationControl>().StateChanged += () =>
+        // Start and stop cues, driven by state changes so hotkey, hold and silence-stop all play them. The cue is decided from the change
+        // itself (from and to), not from a remembered last state, and played on the UI queue, so near-simultaneous changes cannot race.
+        Services.GetRequiredService<DictationService>().StateChanged += change =>
         {
-            var now = Services.GetRequiredService<IDictationControl>().State;
-            var was = lastState; lastState = now;
-            if (!Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Sounds) return;
-            if (was == DictationState.Idle && now is DictationState.Arming or DictationState.Listening) cues?.PlayStart();
-            else if (was is DictationState.Listening or DictationState.Segmenting && now is not (DictationState.Listening or DictationState.Segmenting)) cues?.PlayStop();
+            var cue = CueRules.For(change.From, change.To);
+            if (cue == Cue.None) return;
+            main.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Sounds) return;
+                if (cue == Cue.Start) cues?.PlayStart(); else cues?.PlayStop();
+            });
         };
 
         // Ctrl+Alt+Space toggles dictation, Ctrl+Alt+P opens the palette. A taken chord is reported, never silent.
@@ -170,14 +203,15 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception e)
         {
             // The surface is optional; dictation must still start. Keep the reason (type and message only) where Diagnostics can find it.
-            try { File.WriteAllText(Path.Combine(HighTemplarPaths.ForCurrentUser().Logs, "surface-start-error.txt"), $"{DateTimeOffset.Now:O} {e.GetType().Name}: {e.Message}"); } catch (Exception) { }
+            try { StartupErrorLog.TryWrite(HighTemplarPaths.ForCurrentUser().Logs, "surface-start-error.txt", $"{DateTimeOffset.Now:O} {e.GetType().Name}: {e.Message}"); } catch (Exception) { }
         }
     }
 
     /// <summary>Surface trace: message kind, name, size and timing only, never bodies (contract section 3). Kept next to the diagnostics log.</summary>
     static void SurfaceTrace(string line)
     {
-        try { File.AppendAllText(Path.Combine(HighTemplarPaths.ForCurrentUser().Logs, "surface-trace.log"), $"{DateTimeOffset.Now:HH:mm:ss.fff} {line}{Environment.NewLine}"); } catch (Exception) { }
+        // One locked, size-capped log that creates its folder: the trace callback is called from several pipe tasks at once.
+        try { SurfaceTraceLog.Value?.Write($"{DateTimeOffset.Now:HH:mm:ss.fff} {line}"); } catch (Exception) { }
     }
 
     static void ShowLogsFolder()
@@ -193,6 +227,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (!KeyNames.TryParse(shortcut, out int vk)) { vm.ReportStatus($"Hold-to-talk key '{shortcut}' is not recognised; change it in Settings."); return; }
         hold = new HoldToTalkController(new HoldKeyWatcher(vk), new HoldAdapter(Services.GetRequiredService<DictationService>()),
             () => settings.Current.Style == RecordingStyle.Hold);
+        hold.StartFailed += reason => vm.ReportStartFailure(reason); // a refused start (no microphone, permission) is told, not swallowed
         hold.Start();
     }
 
@@ -226,11 +261,21 @@ public partial class App : Microsoft.UI.Xaml.Application
         recovery.Activate();
     }
 
-    void Quit()
+    /// <summary>
+    /// Ordered shutdown: stop taking input, finish (or after a budget, cancel) the dictation in flight so its take is saved, then dispose the
+    /// surface server, the UIA probe and the service provider. Exit always runs last.
+    /// </summary>
+    async void Quit()
     {
-        quitRequested = true;
-        hold?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose();
-        try { surface?.DisposeAsync().AsTask().Wait(1500); } catch (Exception) { }
-        Exit();
+        if (quitting) return;
+        quitting = true; quitRequested = true;
+        try
+        {
+            hold?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
+            var session = Services is null ? null : new DictationShutdownSession(Services.GetRequiredService<DictationService>());
+            await AppShutdown.RunAsync(session, ShutdownBudget.Default, [cues, surface, probe, Services]);
+        }
+        catch (Exception) { }
+        finally { Exit(); }
     }
 }

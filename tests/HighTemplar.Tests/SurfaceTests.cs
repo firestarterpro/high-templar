@@ -448,6 +448,28 @@ public class SurfacePipeTests
     }
 
     [Fact]
+    public async Task A_new_surface_replaces_a_stale_one_instead_of_waiting_behind_it()
+    {
+        string name = "ht-test-" + Guid.NewGuid().ToString("N")[..10];
+        await using var server = new SurfacePipeServer(name, () => new SurfaceEndpoint(new FakeHost(), new UnavailableChunkEditor()));
+        server.Start();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var first = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await first.ConnectAsync(cts.Token); // stays connected and silent: a stuck client
+        await using var second = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await second.ConnectAsync(cts.Token);
+        var reader = new StreamReader(second, new UTF8Encoding(false));
+        var writer = new StreamWriter(second, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        await writer.WriteLineAsync(new SurfaceMessage(1, "req", "1", "ping", false, new JsonObject()).ToLine());
+        var pong = SurfaceMessage.TryParse((await reader.ReadLineAsync(cts.Token))!)!;
+        Assert.Equal("ping", pong.Name);
+        Assert.True(pong.Body!["ok"]!.GetValue<bool>());
+        // the old one was cut: reading it ends
+        var buf = new byte[16];
+        Assert.Equal(0, await first.ReadAsync(buf, cts.Token));
+    }
+
+    [Fact]
     public async Task A_garbage_line_gets_bad_request_and_the_connection_survives()
     {
         string name = "ht-test-" + Guid.NewGuid().ToString("N")[..10];

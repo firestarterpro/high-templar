@@ -161,7 +161,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 _ => main!.DispatcherQueue.TryEnqueue(ShowMain), () => ShowLogsFolder());
             var editor = new TransformChunkEditor(Services.GetRequiredService<ITransformProvider>(), Services.GetRequiredService<IClock>());
             string sid = WindowsIdentity.GetCurrent().User!.Value;
-            surface = new SurfacePipeServer(SurfacePipeServer.NameFor(sid), () => new SurfaceEndpoint(host, editor));
+            surface = new SurfacePipeServer(SurfacePipeServer.NameFor(sid), () => new SurfaceEndpoint(host, editor), SurfaceTrace);
             surface.Start();
             host.Changed += () => { _ = Task.Run(async () => { try { await surface.NotifyChangedAsync(); } catch (Exception) { } }); };
             dictation.TakeCompleted += take =>
@@ -177,7 +177,17 @@ public partial class App : Microsoft.UI.Xaml.Application
                 });
             };
         }
-        catch (Exception) { /* the surface is optional; dictation must still start */ }
+        catch (Exception e)
+        {
+            // The surface is optional; dictation must still start. Keep the reason (type and message only) where Diagnostics can find it.
+            try { File.WriteAllText(Path.Combine(HighTemplarPaths.ForCurrentUser().Logs, "surface-start-error.txt"), $"{DateTimeOffset.Now:O} {e.GetType().Name}: {e.Message}"); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>Surface trace: message kind, name, size and timing only, never bodies (contract section 3). Kept next to the diagnostics log.</summary>
+    static void SurfaceTrace(string line)
+    {
+        try { File.AppendAllText(Path.Combine(HighTemplarPaths.ForCurrentUser().Logs, "surface-trace.log"), $"{DateTimeOffset.Now:HH:mm:ss.fff} {line}{Environment.NewLine}"); } catch (Exception) { }
     }
 
     static void ShowLogsFolder()

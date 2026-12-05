@@ -64,6 +64,8 @@ public sealed class DictationCoordinator
     }
 
     public DictationStateMachine Machine { get; }
+    /// <summary>Optional in-memory record of each insertion attempt, so a missed insertion never means a lost transcript.</summary>
+    public IInsertionTransactionLog? TransactionLog { get; init; }
     public bool IsActive { get { lock (gate) return session is not null; } }
     public RecordingStyle? ActiveStyle { get { lock (gate) return session?.Style; } }
     public event Action<TakeResult>? TakeCompleted;
@@ -327,6 +329,7 @@ public sealed class DictationCoordinator
             {
                 var refused = new InsertionResult(check == ReasonCode.TargetProtectedField ? InsertionOutcome.Refused : InsertionOutcome.Held, check, InsertionStrategy.None);
                 transcript = await Update(s, transcript with { LastInsertion = Record(refused) }, ct);
+                LogTransaction(takeId, observed, transcript.BestText, refused);
                 return Finish(TakeOutcome.Held, check, transcript, refused.Outcome);
             }
 
@@ -337,6 +340,7 @@ public sealed class DictationCoordinator
             Emit(new DiagnosticEvent { Kind = DiagnosticKind.InsertionResult, SessionId = s.Id, TakeId = takeId, Insertion = result.Outcome,
                 Strategy = result.Strategy, Reason = result.Reason, ClipboardReason = result.ClipboardReason, TargetClass = observed.Class });
             transcript = await Update(s, transcript with { LastInsertion = Record(result) }, ct);
+            LogTransaction(takeId, observed, transcript.BestText, result);
 
             return result.Outcome switch
             {
@@ -351,6 +355,12 @@ public sealed class DictationCoordinator
         {
             return Finish(TakeOutcome.Cancelled, ReasonCode.Cancelled);
         }
+    }
+
+    void LogTransaction(Guid takeId, TargetInfo target, string text, InsertionResult r)
+    {
+        try { TransactionLog?.Add(new InsertionTransaction(takeId, target, text, r.Strategy, r.Outcome, r.Reason, text)); }
+        catch (Exception) { /* the log must never break dictation */ }
     }
 
     InsertionRecord Record(InsertionResult r) => new(r.Outcome, r.Reason, r.Strategy, clock.UtcNow);

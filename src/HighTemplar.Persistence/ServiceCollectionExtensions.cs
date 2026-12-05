@@ -20,6 +20,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(sp => new ProtectedTranscriptStore(
             new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Transcripts, sp.GetRequiredService<IBlobProtector>()), sp.GetRequiredService<IClock>()));
         services.TryAddSingleton<ITranscriptStore>(sp => sp.GetRequiredService<ProtectedTranscriptStore>());
+        services.TryAddSingleton<ITranscriptHistoryStore>(sp => sp.GetRequiredService<ProtectedTranscriptStore>());
         services.TryAddSingleton(sp => new ProtectedGlossaryStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Glossary, sp.GetRequiredService<IBlobProtector>())));
         services.TryAddSingleton<IGlossarySource>(sp => sp.GetRequiredService<ProtectedGlossaryStore>());
         services.TryAddSingleton(sp => new ProtectedProjectCatalogStore(new ProtectedFile(sp.GetRequiredService<HighTemplarPaths>().Projects, sp.GetRequiredService<IBlobProtector>())));

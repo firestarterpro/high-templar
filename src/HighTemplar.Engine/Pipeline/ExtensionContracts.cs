@@ -82,3 +82,27 @@ public interface ITranscriptHistoryStore : ITranscriptStore
 
 /// <summary>Stable reference to a chunk of a specific text version. Logi Cool J holds these opaque ids and never the text.</summary>
 public readonly record struct ChunkRef(Guid TranscriptId, string TextVersion, string ChunkId);
+
+/// <summary>Recent insertion attempts, newest first. In memory only: transactions can hold the dictated text, so they are never persisted or logged.</summary>
+public interface IInsertionTransactionLog
+{
+    void Add(InsertionTransaction transaction);
+    IReadOnlyList<InsertionTransaction> Recent(int count);
+    /// <summary>Newest transaction that still needs the owner's attention (not confirmed, not skipped).</summary>
+    InsertionTransaction? LatestNeedingRecovery();
+}
+
+public sealed class InsertionTransactionLog(int capacity = 10) : IInsertionTransactionLog
+{
+    readonly object gate = new();
+    readonly List<InsertionTransaction> items = [];
+
+    public void Add(InsertionTransaction t)
+    {
+        lock (gate) { items.Insert(0, t); if (items.Count > capacity) items.RemoveRange(capacity, items.Count - capacity); }
+    }
+
+    public IReadOnlyList<InsertionTransaction> Recent(int count) { lock (gate) return items.Take(count).ToList(); }
+
+    public InsertionTransaction? LatestNeedingRecovery() { lock (gate) return items.FirstOrDefault(t => t.NeedsRecovery); }
+}

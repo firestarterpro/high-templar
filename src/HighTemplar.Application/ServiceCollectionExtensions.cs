@@ -35,7 +35,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ModePipeline>(), sp.GetRequiredService<ITranscriptStore>(), sp.GetRequiredService<ITargetService>(),
             sp.GetRequiredService<IInsertionService>(), sp.GetRequiredService<ISettingsSource>(), sp.GetRequiredService<IModeResolver>(),
             sp.GetRequiredService<IDiagnostics>(), sp.GetRequiredService<IClock>(), sp.GetRequiredService<RetryPolicy>(),
-            sp.GetRequiredService<IUsageMeter>(), sp.GetService<IOfflineTranscriber>()));
+            sp.GetRequiredService<IUsageMeter>(), sp.GetService<IOfflineTranscriber>()) { TransactionLog = sp.GetService<IInsertionTransactionLog>() });
+        services.TryAddSingleton<IInsertionTransactionLog>(_ => new InsertionTransactionLog());
         services.TryAddSingleton<DictationService>();
         services.TryAddSingleton<TranscriptUseCases>();
         return services;

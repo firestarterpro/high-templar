@@ -176,6 +176,7 @@ public sealed class Rig
     public ModePipeline Pipeline { get; private set; } = null!;
     public RetryPolicy Retry { get; }
     public ScriptedAudio Mic { get; }
+    public InsertionTransactionLog TransactionLog { get; } = new();
     public DictationCoordinator Coordinator { get; }
 
     public Rig(Scenario s) : this(s.Frames, s.Configure) { }
@@ -189,7 +190,7 @@ public sealed class Rig
         Mic = new ScriptedAudio(script, onFrame?.Invoke(this), endsItself);
         Pipeline = new ModePipeline(Transform, Retry, Glossary, Meter, Clock, Clipboard);
         Coordinator = new DictationCoordinator(Mic, Stt, Pipeline, Store, Targets, Insertion, Settings, new DefaultModeResolver(), Diagnostics, Clock, Retry,
-            Meter, UseOffline ? Offline : null);
+            Meter, UseOffline ? Offline : null) { TransactionLog = TransactionLog };
     }
 
     public static Scenario OneUtterance(Action<Rig> configure) => new(OneUtterance(), configure);

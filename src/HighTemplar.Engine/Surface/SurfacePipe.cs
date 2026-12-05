@@ -92,6 +92,19 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
         await DrainAsync(ct);
     }
 
+    /// <summary>Contract section 8 events a host raises outside a request. Dropped when no surface is connected.</summary>
+    public async Task PublishToastAsync(string text, string severity = "info", int ttlMs = 3000, CancellationToken ct = default)
+    {
+        endpoint?.Toast(text, severity, ttlMs);
+        await DrainAsync(ct);
+    }
+
+    public async Task PublishFailureAsync(string code, CancellationToken ct = default)
+    {
+        endpoint?.Failure(code);
+        await DrainAsync(ct);
+    }
+
     async Task DrainAsync(CancellationToken ct)
     {
         var ep = endpoint;
@@ -111,6 +124,13 @@ public sealed class SurfacePipeServer(string pipeName, Func<SurfaceEndpoint> cre
 
     public async ValueTask DisposeAsync()
     {
+        try
+        {
+            using var brief = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            endpoint?.Stopping();
+            await DrainAsync(brief.Token);
+        }
+        catch (Exception) { }
         stop.Cancel();
         if (loop is not null) { try { await loop; } catch (Exception) { } }
         stop.Dispose();

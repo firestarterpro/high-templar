@@ -7,6 +7,7 @@ using HighTemplar.Windows.Uia;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using System.Security.Principal;
 
 namespace HighTemplar.WinUI;
 
@@ -22,6 +23,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     GlobalHotkey? toggleKey, paletteKey;
     HoldToTalkController? hold;
     TrayIcon? tray;
+    SurfacePipeServer? surface;
     CuePlayer? cues;
     bool quitRequested;
     DictationState lastState;
@@ -143,6 +145,45 @@ public partial class App : Microsoft.UI.Xaml.Application
                 case "quit": Quit(); break;
             }
         });
+
+        StartSurface();
+    }
+
+    /// <summary>Logi Cool J surface endpoint (contract docs/contracts/logi-surface-v1.md): current-user pipe, views and intents only.</summary>
+    void StartSurface()
+    {
+        try
+        {
+            var dictation = Services.GetRequiredService<DictationService>();
+            var host = new SurfaceHostAdapter(dictation, Services.GetRequiredService<RecentTranscripts>(), Services.GetRequiredService<ITranscriptStore>(),
+                Services.GetRequiredService<IUsageMeter>(), Services.GetRequiredService<ISettingsSource>(), Services.GetRequiredService<IInsertionService>(),
+                Services.GetRequiredService<ITargetService>(), Services.GetRequiredService<IClock>(),
+                _ => main!.DispatcherQueue.TryEnqueue(ShowMain), () => ShowLogsFolder());
+            var editor = new TransformChunkEditor(Services.GetRequiredService<ITransformProvider>(), Services.GetRequiredService<IClock>());
+            string sid = WindowsIdentity.GetCurrent().User!.Value;
+            surface = new SurfacePipeServer(SurfacePipeServer.NameFor(sid), () => new SurfaceEndpoint(host, editor));
+            surface.Start();
+            host.Changed += () => { _ = Task.Run(async () => { try { await surface.NotifyChangedAsync(); } catch (Exception) { } }); };
+            dictation.TakeCompleted += take =>
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (TakeNotices.Describe(take) is { } text) await surface.PublishToastAsync(text, take.Outcome is TakeOutcome.Failed ? "error" : "warn");
+                        if (take.Outcome is TakeOutcome.Failed) await surface.PublishFailureAsync(SurfaceCodes.Of(take.Reason));
+                    }
+                    catch (Exception) { }
+                });
+            };
+        }
+        catch (Exception) { /* the surface is optional; dictation must still start */ }
+    }
+
+    static void ShowLogsFolder()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(HighTemplarPaths.ForCurrentUser().Logs) { UseShellExecute = true }); }
+        catch (Exception) { }
     }
 
     void BindHold(CommandCenterViewModel vm, ISettingsSource settings)
@@ -189,6 +230,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         quitRequested = true;
         hold?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose();
+        try { surface?.DisposeAsync().AsTask().Wait(1500); } catch (Exception) { }
         Exit();
     }
 }

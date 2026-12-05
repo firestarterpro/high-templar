@@ -1,7 +1,7 @@
 # High Templar Surface Contract v1 (Logi Cool J and other control surfaces)
 
 Date: 2026-12-05
-Status: **Approved design, not implemented.** Docs only. Phase 6 starts with the bounded transport spike required by the build directive (section 11). The spike may change the transport (section 2) but not the views, intents or guarantees below. Production implementation is not started by merging this file.
+Status: **Implemented in High Templar 2.0 (2026-12-05); transport confirmed by the Phase 6 spike.** Originally approved as docs only. Phase 6 starts with the bounded transport spike required by the build directive (section 11). The spike may change the transport (section 2) but not the views, intents or guarantees below. Production implementation is not started by merging this file.
 Companion spec: `docs/handoffs/2026-12-05-logi-console-integration-spec.md` (pages, hardware limits, build split). Where the two differ, this contract wins.
 
 ## 1. Roles
@@ -106,6 +106,16 @@ Subscribe with `view.subscribe {view, params}`, unsubscribe with `view.unsubscri
 | `selection` | textRef, anchorChunkId, activeChunkId, startIndex, endIndex, chunkCount | no |
 | `usage` | daily token and audio percentage, per-minute status, warning thresholds (from the adjustable caps) | no |
 
+### 6.1 View snapshot shapes (implemented)
+
+`view.subscribe` for any view answers with the current snapshot as the response body, and every later change arrives as `view.changed {view, body}` with the full new snapshot (only when the content changed). A view the host cannot fill yet answers `{"available": false}`.
+
+- `service`: `{available, contract:{major,minor}, serverVersion}`
+- `session`: `{state: idle|arming|listening|processing|inserted|failed, mode (int id), modeLabel, armedMode (null in v1), activeTranscriptId, target (label), provider, clipboardPolicy, lastInsertion, failureReason (null or reason code name), privacyBlank}`
+- `modes`: `{modes:[{id (int), label, tier: core|oneshot, slot, current}]}`
+- `takes` (sensitive): `{takes:[{id, slot, captured, mode, transform, insertion, target, preview}]}`; `preview` is at most 24 characters and empty when privacy blank is on.
+- `usage`: `{audioPercent, textTokenPercent, textRequestPercent, warn, atCap}`
+
 ## 7. Intents
 
 Required by the build directive (names fixed):
@@ -125,14 +135,15 @@ Added in v1:
 | `selection.open {edit?}` | opens Command Center at the selection; `edit` opens the editor view (editing happens there) |
 | `selection.highlight` | highlights the selection inside High Templar only; `unavailable` until Command Center supports it; never touches third-party apps |
 | `selection.copy`, `selection.insert` | act on the selection or range; follow High Templar's insertion and clipboard policy |
-| `selection.transform {mode}` | returns a new `derived` textRef (preview); never replaces the source |
+| `selection.transform {mode}` | `mode` is the mode name (for example `Tight`); the older field `instruction` is still accepted. Returns a new `derived` textRef (preview); never replaces the source |
+| `privacy.set {on}`, `privacy.toggle` | privacy blank on or off; answers `{privacyBlank}`; the lens re-renders without text |
 | `pack.set {level}` | **conditional**: offered only when the functional build exposes a user-selectable pack level (capability `pack.set`) |
 
 Not in v1 (deferred by owner decision): `prefix.lock`, `clipboard.allowOnce`. Clipboard behaviour is owned by High Templar's insertion and clipboard policy; surfaces only display it. Reserved for v2 (requires a transcript revision model): `selection.replace.propose`, `selection.replace.confirm` (confirmation in Command Center only).
 
 ## 8. Events
 
-`view.changed`, `selection.changed`, `toast {text, severity: info|warn|error, ttlMs}` (short status text the surface may overlay; never transcript text), `insertion.result {outcome, reason}`, `failure {code}`, `service.stopping`.
+`view.changed`, `selection.changed`, `toast {text, severity: info|warn|error, ttlMs}` (short status text the surface may overlay; never transcript text), `insertion.result {outcome, reason}`, `failure {code}`, `service.stopping`. All are emitted by the implementation: toast and failure when a take ends in a notice or failure, `service.stopping` when the app quits. `hello.intents` lists both the surface intents and the host intents (`record.toggle`, `mode.list`, `mode.select`, `mode.step`, `transcript.recent.list`, `transcript.copy`, `transcript.insert`, `app.open`, `logs.open`).
 
 ## 9. Privacy rules (binding on both sides)
 

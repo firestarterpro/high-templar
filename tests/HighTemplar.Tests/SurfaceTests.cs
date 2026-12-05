@@ -178,6 +178,10 @@ sealed class FakeHost : ISurfaceHost
 {
     public SurfaceText? Current { get; set; }
     public bool PrivacyBlank { get; set; }
+    public void SetPrivacyBlank(bool on) => PrivacyBlank = on;
+    public int Modes { get; set; } = 1;
+    public IReadOnlyList<string> HostIntents => ["record.toggle", "mode.select"];
+    public JsonObject? ViewSnapshot(string view) => view == "modes" ? new JsonObject { ["count"] = Modes } : view == "takes" ? new JsonObject { ["takes"] = new JsonArray() } : null;
     public List<string> Copied { get; } = [];
     public List<string> Inserted { get; } = [];
     public DerivedStore Derived { get; } = new();
@@ -194,6 +198,80 @@ sealed class FakeHost : ISurfaceHost
 
 public class SurfaceEndpointTests
 {
+    [Fact]
+    public async Task Non_lens_views_return_a_snapshot_and_publish_view_changed_when_the_host_changes()
+    {
+        var (ep, host) = await Ready();
+        var modes = await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "modes" }, "m1"), default);
+        Assert.Equal(1, modes.Body!["count"]!.GetValue<int>());
+        Assert.False(modes.Sensitive);
+        var takes = await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "takes" }, "m2"), default);
+        Assert.True(takes.Sensitive);
+        var service = await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "service" }, "m3"), default);
+        Assert.True(service.Body!["available"]!.GetValue<bool>());
+
+        ep.Pending.Clear();
+        host.Modes = 2;
+        ep.Refresh();
+        var evt = Assert.Single(ep.Pending, m => m.Name == "view.changed" && m.Body!["view"]!.GetValue<string>() == "modes");
+        Assert.Equal(2, evt.Body!["body"]!["count"]!.GetValue<int>());
+        ep.Pending.Clear();
+        ep.Refresh();
+        Assert.DoesNotContain(ep.Pending, m => m.Body?["view"]?.GetValue<string>() == "modes");
+    }
+
+    [Fact]
+    public async Task Hello_advertises_host_intents_too()
+    {
+        var (ep, _) = await Ready();
+        var res = await ep.HandleAsync(Req("hello", Hello()), default);
+        var intents = res.Body!["intents"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Contains("record.toggle", intents);
+        Assert.Contains("selection.transform", intents);
+        Assert.Contains("privacy.toggle", intents);
+    }
+
+    [Fact]
+    public async Task Privacy_toggle_flips_the_host_setting_and_blanks_the_lens()
+    {
+        var (ep, host) = await Ready();
+        await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "lens" }, "l1"), default);
+        var on = await ep.HandleAsync(Req("privacy.toggle", null, "p1"), default);
+        Assert.True(on.Body!["privacyBlank"]!.GetValue<bool>());
+        Assert.True(host.PrivacyBlank);
+        var off = await ep.HandleAsync(Req("privacy.set", new() { ["on"] = false }, "p2"), default);
+        Assert.False(off.Body!["privacyBlank"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Selection_transform_accepts_the_contract_field_mode()
+    {
+        var editor = new RecordingEditor();
+        var (ep, _) = await Ready(editor);
+        await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "lens" }, "l1"), default);
+        await ep.HandleAsync(Req("selection.step", new() { ["delta"] = 1 }, "s1"), default);
+        await ep.HandleAsync(Req("selection.transform", new() { ["mode"] = "Tight" }, "t1"), default);
+        Assert.Equal("Tight", editor.Instruction);
+    }
+
+    [Fact]
+    public async Task Toast_failure_and_stopping_events_are_emitted_only_after_hello()
+    {
+        var host = new FakeHost { Current = FakeHost.Text(Body) };
+        var ep = new SurfaceEndpoint(host, new UnavailableChunkEditor());
+        ep.Toast("early"); Assert.Empty(ep.Pending);
+        await ep.HandleAsync(Req("hello", Hello()), default);
+        ep.Toast("No Groq key is set.", "error", 4000); ep.Failure("unavailable"); ep.Stopping();
+        Assert.Equal(["toast", "failure", "service.stopping"], ep.Pending.Select(m => m.Name).ToArray());
+        Assert.Equal(4000, ep.Pending.First().Body!["ttlMs"]!.GetValue<int>());
+    }
+
+    sealed class RecordingEditor : ISelectedChunkEditor
+    {
+        public string Instruction = "";
+        public Task<ChunkEditResult> EditAsync(ChunkEditRequest r, TargetInfo target, CancellationToken ct) { Instruction = r.SpokenInstruction; return Task.FromResult(ChunkEditResult.Fail(ReasonCode.ProviderUnavailable)); }
+    }
+
     const string Body = "Alpha beta gamma delta. Epsilon zeta eta theta. Iota kappa lambda mu. Nu xi omicron pi.";
 
     static JsonObject Hello(int major = 1) => new() { ["client"] = "test", ["contract"] = new JsonObject { ["major"] = major, ["minor"] = 0 },

@@ -64,6 +64,12 @@ public interface ISurfaceHost
     /// <summary>Everything outside the lens (record.toggle, mode.select, app.open, ...). Return null for "not supported".</summary>
     Task<JsonObject?> HandleIntentAsync(string name, JsonObject body, CancellationToken ct);
     DerivedStore Derived { get; }
+    /// <summary>Intents the host handles in <see cref="HandleIntentAsync"/>, advertised in hello (contract G7).</summary>
+    IReadOnlyList<string> HostIntents => [];
+    /// <summary>Snapshot body for the session, modes, takes and usage views (contract section 6). Null means not available yet.</summary>
+    JsonObject? ViewSnapshot(string view) => null;
+    /// <summary>Privacy blank: metadata only to every surface (contract section 9).</summary>
+    void SetPrivacyBlank(bool on) { }
 }
 
 /// <summary>Keeps derived texts in memory only; they are previews until the owner accepts one in Command Center.</summary>
@@ -86,8 +92,10 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     static readonly string[] OwnIntents =
     [
         "hello", "ping", "view.subscribe", "view.unsubscribe", "lens.page", "selection.set", "selection.step", "selection.extend",
-        "selection.collapse", "selection.copy", "selection.insert", "selection.transform", "selection.open"
+        "selection.collapse", "selection.copy", "selection.insert", "selection.transform", "selection.open", "privacy.set", "privacy.toggle"
     ];
+    static readonly HashSet<string> SensitiveViews = ["takes", "lens"];
+    readonly Dictionary<string, string> lastViews = [];
 
     readonly HashSet<string> subscribed = [];
     LensSession? lens;
@@ -121,10 +129,14 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
                     string view = body["view"]?.GetValue<string>() ?? "";
                     if (!Views.Contains(view)) return SurfaceMessage.Response(req, false, code: "unsupported");
                     subscribed.Add(view);
-                    return view is "lens" or "selection" ? Snapshot(req, view) : SurfaceMessage.Response(req, true);
+                    if (view is "lens" or "selection") return Snapshot(req, view);
+                    var vb = ViewBody(view);
+                    lastViews[view] = vb.ToJsonString();
+                    return SurfaceMessage.Response(req, true, vb, sensitive: SensitiveViews.Contains(view));
                 }
                 case "view.unsubscribe":
                     subscribed.Remove(body["view"]?.GetValue<string>() ?? "");
+                    lastViews.Remove(body["view"]?.GetValue<string>() ?? "");
                     return SurfaceMessage.Response(req, true);
                 case "lens.page": return Mutate(req, l => l.PageBy(Int(body, "delta")), emitSelection: false);
                 case "selection.set":
@@ -134,7 +146,15 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
                 case "selection.collapse": return Mutate(req, l => l.Collapse(), emitSelection: true);
                 case "selection.copy": return await Act(req, copy: true, ct);
                 case "selection.insert": return await Act(req, copy: false, ct);
-                case "selection.transform": return await TransformAsync(req, Str(body, "instruction"), ct);
+                case "selection.transform": return await TransformAsync(req, Str(body, "mode").Length > 0 ? Str(body, "mode") : Str(body, "instruction"), ct);
+                case "privacy.set":
+                case "privacy.toggle":
+                {
+                    bool on = req.Name == "privacy.toggle" ? !host.PrivacyBlank : body["on"]?.GetValue<bool>() ?? host.PrivacyBlank;
+                    host.SetPrivacyBlank(on);
+                    if (subscribed.Contains("lens") && lens is { HasText: true }) Pending.Enqueue(LensEvent());
+                    return SurfaceMessage.Response(req, true, new JsonObject { ["privacyBlank"] = host.PrivacyBlank });
+                }
                 case "selection.open":
                 {
                     var r = await host.HandleIntentAsync("app.open", body, ct);
@@ -172,7 +192,7 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
             ["contract"] = new JsonObject { ["major"] = Major, ["minor"] = Minor },
             ["server"] = "high-templar", ["serverVersion"] = serverVersion,
             ["views"] = new JsonArray(Views.Select(v => (JsonNode)v).ToArray()),
-            ["intents"] = new JsonArray(OwnIntents.Select(v => (JsonNode)v).ToArray()),
+            ["intents"] = new JsonArray(OwnIntents.Concat(host.HostIntents).Distinct().Select(v => (JsonNode)v).ToArray()),
             ["capabilities"] = caps,
             ["limits"] = new JsonObject { ["maxRecent"] = 3, ["previewChars"] = 24 }
         });
@@ -191,7 +211,14 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     /// <summary>Bring the lens up to date with the host's active text. Returns true when something changed.</summary>
     public bool Refresh()
     {
-        if (lens is null || !greeted) return false;
+        if (!greeted) return false;
+        bool changed = RefreshLens();
+        return RefreshViews() || changed;
+    }
+
+    bool RefreshLens()
+    {
+        if (lens is null) return false;
         var t = host.Active();
         if (t is null) return false;
         if (t.Ref == lens.TextRef && lens.HasText) return false;
@@ -199,6 +226,42 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         if (subscribed.Contains("lens")) Pending.Enqueue(LensEvent());
         if (subscribed.Contains("selection") && lens.Selection is not null) Pending.Enqueue(SelectionEvent());
         return true;
+    }
+
+    /// <summary>Publishes a full snapshot for every subscribed non-lens view whose content changed (contract G1).</summary>
+    bool RefreshViews()
+    {
+        bool any = false;
+        foreach (string view in subscribed.Where(v => v is not ("lens" or "selection")).ToList())
+        {
+            var body = ViewBody(view);
+            string json = body.ToJsonString();
+            if (lastViews.TryGetValue(view, out var prev) && prev == json) continue;
+            lastViews[view] = json;
+            Pending.Enqueue(SurfaceMessage.Event("view.changed", new JsonObject { ["view"] = view, ["body"] = body }, SensitiveViews.Contains(view)));
+            any = true;
+        }
+        return any;
+    }
+
+    JsonObject ViewBody(string view) => view == "service"
+        ? new JsonObject { ["available"] = true, ["contract"] = new JsonObject { ["major"] = Major, ["minor"] = Minor }, ["serverVersion"] = serverVersion }
+        : host.ViewSnapshot(view) ?? new JsonObject { ["available"] = false };
+
+    /// <summary>Short status text for the surface; never transcript text (contract section 8).</summary>
+    public void Toast(string text, string severity = "info", int ttlMs = 3000)
+    {
+        if (greeted) Pending.Enqueue(SurfaceMessage.Event("toast", new JsonObject { ["text"] = text, ["severity"] = severity, ["ttlMs"] = ttlMs }));
+    }
+
+    public void Failure(string code)
+    {
+        if (greeted) Pending.Enqueue(SurfaceMessage.Event("failure", new JsonObject { ["code"] = code }));
+    }
+
+    public void Stopping()
+    {
+        if (greeted) Pending.Enqueue(SurfaceMessage.Event("service.stopping", new JsonObject()));
     }
 
     SurfaceMessage Snapshot(SurfaceMessage req, string view)

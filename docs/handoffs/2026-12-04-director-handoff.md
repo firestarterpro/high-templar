@@ -106,3 +106,21 @@ Contract and spec are on this branch (merged from PR 6): `docs/contracts/logi-su
 - **Order.** Engine/Application/Persistence, Windows reliability, Command Center, passive Storm HUD, Invocation Palette, transcript recovery, mode system, insertion/target compatibility, diagnostics, then the companion endpoint. Fable stays last: after acceptance, stop and write the bounded design handoff. Fable does not redefine engine, Windows or IPC architecture.
 - **GitHub.** Keep the contract on the functional branch; do not merge unfinished work to main for visibility. At the checkpoint, test once, update GitHub and report: phase, implemented companion capabilities, advertised-unavailable capabilities, tests and evidence, remaining owner-only observations, exact stopping point before Fable.
 - **Gap noted:** the engine has no chunk or selection model yet. It belongs to the companion phase (`StormLens` in Engine, fed by `Transcript`).
+
+
+## Build sequence update 2026-12-05 (owner)
+
+Order of work: (1) finish WinUI (Phases 4 and 5); (2) generic context, research and PowerMode architecture; (3) Storage Index integration; (4) Logi companion contracts and endpoint; (5) **stop at the Gemini adapter**, which stays behind an interface; (6) produce the finished contract so a Gemini research pass can be run against it. Then wire only the Gemini pieces the owner approves. Gemini's model catalog must not dictate High Templar's architecture, and Gemini is told not to redesign the application.
+
+Safe to define now (no Gemini-specific behavior):
+- Storage Index as project and context retrieval; High Templar recognizing the current project or topic.
+- Research presets: GitHub, YouTube, Reddit, official/web, and combinations.
+- Prompt Builder: speech plus project context plus requested research sources become a strong research or coding prompt.
+- Selected-chunk voice editing contract (builds on the Storm Lens selection; edits are derived versions, raw stays durable).
+- Spawning Pool/Arbiter supplies credentials when needed (never stored in the repo).
+- Dark Swarm: optional provider and orchestration plumbing, not a filter over the owner's information.
+- Observatory: provider usage and cost tracking (extends the existing `UsageMeter` and caps).
+
+Open until a single focused Gemini verification pass answers: (1) exact models for Prompt Builder, grounding and voice editing; (2) exact API contracts (live audio, structured output, grounding, whether `source_text` editing works as claimed); (3) what Gemini retrieves itself (Search, GitHub, YouTube, Reddit) versus what High Templar must retrieve; (4) current prices and quotas; (5) billing controls (prepaid, project spend caps, behavior at the cap, auto-reload staying off); (6) paid-tier data handling; (7) stable versus preview features. Owner-supplied pointers: ai.google.dev pricing, billing and transcribe docs (unverified by me). The no-paid-or-metered-services rule stays in force until the owner approves.
+
+Engine consequence: model the generic layers as interfaces (`IContextSource`, `IResearchSource`, `IPromptBuilder`, `ISelectedChunkEditor`, `IUsageReporter`) with Gemini as one optional implementation. Define them in step 2, not before WinUI is done.

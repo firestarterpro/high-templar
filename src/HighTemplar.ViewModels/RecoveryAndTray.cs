@@ -118,4 +118,41 @@ public sealed class TrayViewModel(IDictationControl dictation)
 
     /// <summary>True when closing the window should hide it to the tray instead of exiting. Never hides while dictation is mid-flight in a way the owner cannot see: the HUD still shows.</summary>
     public bool ShouldHideOnClose(bool quitRequested) => CloseToTray && !quitRequested;
+
+    /// <summary>
+    /// True when closing the window should quit the app: the tray is not available, so there is no icon to bring a hidden window back from,
+    /// and a closed window would leave the HUD and hotkeys running with no way to quit.
+    /// </summary>
+    public bool ShouldQuitOnClose(bool quitRequested) => !quitRequested && !CloseToTray;
+
+    /// <summary>False after <see cref="ApplyTrayOutcome"/> was told the tray window could not be created.</summary>
+    public bool TrayAvailable { get; private set; } = true;
+
+    public const string TrayUnavailableNotice =
+        "The tray icon could not be created, so closing the window quits High Templar. Ctrl+Alt+Space still starts dictation.";
+
+    /// <summary>
+    /// Records whether the tray window exists. When it does not, close-to-tray is switched off (a hidden window could never be reopened) and
+    /// the returned text should be shown to the user; otherwise returns null.
+    /// </summary>
+    public string? ApplyTrayOutcome(bool trayCreated)
+    {
+        if (trayCreated) return null;
+        TrayAvailable = false;
+        CloseToTray = false;
+        return TrayUnavailableNotice;
+    }
+}
+
+/// <summary>
+/// Decides whether the host may mark a UI-thread exception as handled. During startup it may not: a failure there must stay visible (the
+/// process ends) instead of leaving a half-built app with a window but no tray, hotkeys or Quit. After startup a failing UI callback is
+/// logged and survived.
+/// </summary>
+public sealed class UiFaultPolicy
+{
+    int finished;
+    public bool StartupFinished => Volatile.Read(ref finished) != 0;
+    public void MarkStartupFinished() => Interlocked.Exchange(ref finished, 1);
+    public bool ShouldMarkHandled => StartupFinished;
 }

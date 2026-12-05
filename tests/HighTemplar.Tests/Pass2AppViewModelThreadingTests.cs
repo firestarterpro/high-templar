@@ -239,15 +239,25 @@ public class Pass2AppViewModelThreadingTests
     public async Task Notices_raised_from_any_thread_are_applied_on_the_ui_thread_and_clear_there()
     {
         using var pump = new Pass2AppPump();
-        var vm = new CommandCenterViewModel(new Pass2AppDictation(), new Pass2AppTakes(_ => Task.FromResult(Pass2AppTakes.Rows(0))), new Pass2AppMeter(), new Pass2AppSettings())
-        { NoticeDuration = TimeSpan.FromMilliseconds(40) };
+        var vm = new CommandCenterViewModel(new Pass2AppDictation(), new Pass2AppTakes(_ => Task.FromResult(Pass2AppTakes.Rows(0))), new Pass2AppMeter(), new Pass2AppSettings());
+        // The clear step is released by hand, so the test never races a short wall-clock window: the notice is on screen until the test says so.
+        var release = new TaskCompletionSource();
+        vm.NoticeDelay = _ => release.Task;
         var threads = new ConcurrentBag<int>();
-        vm.Hud.PropertyChanged += (_, _) => threads.Add(Environment.CurrentManagedThreadId);
+        var seenNotices = new ConcurrentQueue<string>(); // every value the notice took, recorded as it changed
+        vm.Hud.PropertyChanged += (_, e) =>
+        {
+            threads.Add(Environment.CurrentManagedThreadId);
+            if (e.PropertyName == nameof(HudViewModel.Detail)) seenNotices.Enqueue(vm.Hud.Notice);
+        };
         vm.Attach(pump.Post);
         await Task.Run(() => vm.ReportStartFailure(ReasonCode.AudioDeviceUnavailable));
         await Until(() => vm.Hud.Notice.Length > 0);
+        release.SetResult();
         await Until(() => vm.Hud.Notice.Length == 0);
         await pump.Flush();
+        Assert.Contains(seenNotices, n => n.Length > 0); // it was set, and then cleared
+        Assert.Equal("", seenNotices.Last());
         Assert.NotEmpty(threads);
         Assert.All(threads, id => Assert.Equal(pump.ThreadId, id));
     }

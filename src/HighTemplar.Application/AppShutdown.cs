@@ -15,7 +15,8 @@ public interface IShutdownSession
 /// <summary><see cref="IShutdownSession"/> over the real <see cref="DictationService"/>.</summary>
 public sealed class DictationShutdownSession(DictationService dictation) : IShutdownSession
 {
-    public bool IsActive => dictation.State is not (DictationState.Idle or DictationState.Completed or DictationState.Failed);
+    /// <summary>The coordinator's session, not the state machine: the state can read Idle, Completed or Failed while the session is still draining.</summary>
+    public bool IsActive => dictation.IsActive;
     public Task StopAsync() => dictation.StopAsync();
     public Task CancelAsync() => dictation.CancelAsync();
 }
@@ -23,21 +24,30 @@ public sealed class DictationShutdownSession(DictationService dictation) : IShut
 /// <summary>How long each shutdown step may take before the next one runs regardless.</summary>
 public sealed record ShutdownBudget(TimeSpan Stop, TimeSpan Cancel, TimeSpan Dispose)
 {
+    /// <summary>How long queued input work (a hold-to-talk start or stop still in flight) may take to settle before shutdown goes on.</summary>
+    public TimeSpan Settle { get; init; } = TimeSpan.FromSeconds(3);
+
     public static ShutdownBudget Default { get; } = new(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
 }
 
 /// <summary>
 /// Ordered, bounded application shutdown. An active session is stopped first (so the take being transcribed is saved, not abandoned),
 /// and cancelled if that overruns its budget; only then are the owned objects disposed, in the order given, each in its own guard so one
-/// failure or hang cannot stop the rest. It never throws, so the host can always exit afterwards.
+/// failure or hang cannot stop the rest, and a step that blocks synchronously is bounded too because every step runs on its own thread.
+/// It never throws, so the host can always exit afterwards.
 /// </summary>
 public static class AppShutdown
 {
     /// <param name="owned">Disposed in this order. Each may be <see cref="IAsyncDisposable"/>, <see cref="IDisposable"/> or null.</param>
     /// <param name="onProblem">Receives a short description (never text from a transcript) of a step that failed or timed out.</param>
-    public static async Task RunAsync(IShutdownSession? session, ShutdownBudget budget, IEnumerable<object?> owned, Action<string>? onProblem = null)
+    /// <param name="settle">Work already queued that must finish before the session is judged, bounded by <see cref="ShutdownBudget.Settle"/>.
+    /// For hold-to-talk: its queued start or stop, so the session is not stopped twice or disposed under a start still opening.</param>
+    public static async Task RunAsync(IShutdownSession? session, ShutdownBudget budget, IEnumerable<object?> owned, Action<string>? onProblem = null,
+        Func<Task>? settle = null)
     {
         void Problem(string text) { try { onProblem?.Invoke(text); } catch (Exception) { } }
+
+        if (settle is not null) await Bounded(settle, budget.Settle, Problem, "settle");
 
         try
         {
@@ -55,7 +65,7 @@ public static class AppShutdown
             try
             {
                 if (item is IAsyncDisposable asyncDisposable) await Bounded(() => asyncDisposable.DisposeAsync().AsTask(), budget.Dispose, Problem, item.GetType().Name);
-                else if (item is IDisposable disposable) disposable.Dispose();
+                else if (item is IDisposable disposable) await Bounded(() => { disposable.Dispose(); return Task.CompletedTask; }, budget.Dispose, Problem, item.GetType().Name);
             }
             catch (Exception e) { Problem($"{item.GetType().Name}: {e.GetType().Name}"); }
         }
@@ -65,7 +75,9 @@ public static class AppShutdown
     static async Task<bool> Bounded(Func<Task> step, TimeSpan budget, Action<string> problem, string name)
     {
         Task task;
-        try { task = step(); }
+        // A dedicated thread, started at once: the synchronous part of a step (a Dispose that blocks) is inside the budget as well, and the
+        // wait never sits in the thread pool queue. A step that hangs keeps its thread but no longer holds up shutdown.
+        try { task = Task.Factory.StartNew(step, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap(); }
         catch (Exception e) { problem($"{name}: {e.GetType().Name}"); return false; }
         using var timer = new CancellationTokenSource();
         var winner = await Task.WhenAny(task, Task.Delay(budget, timer.Token));

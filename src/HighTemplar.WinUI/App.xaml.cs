@@ -28,6 +28,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     FlaUiaProbe? probe;
     CommandCenterViewModel? shellVm;
     bool quitRequested, quitting;
+    readonly UiFaultPolicy faults = new();
 
     static readonly Lazy<RollingTraceLog?> SurfaceTraceLog = new(() => OpenLog("surface-trace.log"));
     static readonly Lazy<RollingTraceLog?> UiErrorLog = new(() => OpenLog("ui-errors.log"));
@@ -39,14 +40,29 @@ public partial class App : Microsoft.UI.Xaml.Application
     }
 
     /// <summary>
-    /// An exception thrown inside a UI callback (a dispatcher item, an event handler) must become a log line and a notice, not the end of the
-    /// process: the tray, HUD and hotkeys are what the user relies on. Only the exception type and HRESULT are logged, never its message.
+    /// After startup, an exception thrown inside a UI callback (a dispatcher item, an event handler) becomes a log line and a notice, not the
+    /// end of the process: the tray, HUD and hotkeys are what the user relies on. During startup it is only logged and left unhandled, so a
+    /// failure that stopped the tray, hotkeys or Quit from being created ends the process visibly instead of leaving a window nobody can quit.
+    /// Only the exception type and HRESULT are logged, never its message.
     /// </summary>
     void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
-        e.Handled = true;
-        try { UiErrorLog.Value?.Write($"{DateTimeOffset.Now:O} {e.Exception?.GetType().Name ?? "Unknown"} 0x{e.Exception?.HResult ?? 0:X8}"); } catch (Exception) { }
+        bool handled = faults.ShouldMarkHandled;
+        if (handled) e.Handled = true;
+        LogUiFault(handled ? "handled" : "startup", e.Exception);
+        if (!handled) return;
         try { shellVm?.ShowNotice("Something went wrong in the window. Dictation keeps running; details are in the logs folder (ui-errors.log)."); } catch (Exception) { }
+    }
+
+    static void LogUiFault(string kind, Exception? e)
+    {
+        try { UiErrorLog.Value?.Write($"{DateTimeOffset.Now:O} {kind} {e?.GetType().Name ?? "Unknown"} 0x{e?.HResult ?? 0:X8}"); } catch (Exception) { }
+    }
+
+    /// <summary>A shutdown step that failed or timed out: a type name or "timed out", never transcript text.</summary>
+    static void LogShutdownProblem(string problem)
+    {
+        try { UiErrorLog.Value?.Write($"{DateTimeOffset.Now:O} shutdown {problem}"); } catch (Exception) { }
     }
 
     static RollingTraceLog? OpenLog(string fileName)
@@ -102,21 +118,29 @@ public partial class App : Microsoft.UI.Xaml.Application
         main = new MainWindow(vm);
         hud = new HudWindow(vm.Hud);
         cues = new CuePlayer(Path.Combine(AppContext.BaseDirectory, "Assets"));
-        // Engine events arrive on pool threads; the view model posts them to this UI queue before touching anything.
-        vm.Attach(work => main.DispatcherQueue.TryEnqueue(() => work()));
+        // Engine events arrive on pool threads; the view model posts them to this UI queue before touching anything. TryEnqueue's answer is
+        // returned: when the queue refuses an item the view model runs it inline, so nothing awaiting a UI step hangs.
+        vm.AttachDispatcher(work => main.DispatcherQueue.TryEnqueue(() => work()));
+        vm.Faulted += e => LogUiFault("background", e);
         main.Activate();
-        await vm.RefreshAsync();
-        var persisted = Services.GetRequiredService<ProtectedSettingsStore>();
-        if (!persisted.HasGroqKey && !persisted.Persisted.UseOffline)
-            vm.ShowNotice("No Groq key is set. Open Settings, paste your key and Save, or dictation cannot transcribe.");
-        else if (startupNotice.Length > 0) vm.ShowNotice(startupNotice);
+        // An unreadable settings file or take list becomes a notice here; it must not stop the tray, hotkeys and Quit from coming up.
+        await vm.RefreshForStartupAsync();
+        var startupNotices = new List<string>();
+        try
+        {
+            var persisted = Services.GetRequiredService<ProtectedSettingsStore>();
+            if (!persisted.HasGroqKey && !persisted.Persisted.UseOffline)
+                startupNotices.Add("No Groq key is set. Open Settings, paste your key and Save, or dictation cannot transcribe.");
+            else if (startupNotice.Length > 0) startupNotices.Add(startupNotice);
+        }
+        catch (Exception e) { startupNotices.Add(CommandCenterViewModel.SettingsUnreadableNotice(e.GetType().Name)); }
 
-        // Close-to-tray: the X hides the Command Center; only the tray's Quit exits.
+        // Close-to-tray: the X hides the Command Center; only the tray's Quit exits. With no tray there is nothing to bring the window back
+        // from, so the X quits (through the ordered shutdown) instead of leaving the HUD and hotkeys running with no way out.
         main.AppWindow.Closing += (_, e) =>
         {
-            if (!trayVm.ShouldHideOnClose(quitRequested)) return;
-            e.Cancel = true;
-            main.AppWindow.Hide();
+            if (trayVm.ShouldHideOnClose(quitRequested)) { e.Cancel = true; main.AppWindow.Hide(); }
+            else if (trayVm.ShouldQuitOnClose(quitRequested)) { e.Cancel = true; Quit(); }
         };
 
         // Start and stop cues, driven by state changes so hotkey, hold and silence-stop all play them. The cue is decided from the change
@@ -127,8 +151,12 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (cue == Cue.None) return;
             main.DispatcherQueue.TryEnqueue(() =>
             {
-                if (!Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Sounds) return;
-                if (cue == Cue.Start) cues?.PlayStart(); else cues?.PlayStop();
+                try
+                {
+                    if (!Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Sounds) return;
+                    if (cue == Cue.Start) cues?.PlayStart(); else cues?.PlayStop();
+                }
+                catch (Exception) { /* a cue is a nicety: an unreadable settings file must not become a UI fault on every state change */ }
             });
         };
 
@@ -151,6 +179,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         // Tray: menu ids are positions in the current menu, resolved back to commands here.
         tray = new TrayIcon("High Templar: Psionic Storm", Path.Combine(AppContext.BaseDirectory, "Assets", "templar.ico"),
             () => trayVm.BuildMenu().Select((m, i) => new TrayEntry(i + 1, m.Title, m.Enabled, m.Command)).ToList());
+        // TrayIcon swallows a creation failure; with no tray window the close button must not hide the window into nowhere.
+        if (trayVm.ApplyTrayOutcome(TrayWindowProbe.Exists()) is { } trayNotice) startupNotices.Add(trayNotice);
         tray.Opened += () => main.DispatcherQueue.TryEnqueue(ShowMain);
         // The command comes from the entry that was displayed, not from a fresh menu, so a menu that changed while it was open cannot run a different item.
         tray.EntryChosen += entry => main.DispatcherQueue.TryEnqueue(async () =>
@@ -171,6 +201,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (Services.GetService<IAudioSource>() is WaveInAudioSource wave) wave.DeviceFallback += text => vm.ShowNotice(text);
 
         StartSurface();
+
+        if (startupNotices.Count > 0) vm.ShowNotice(string.Join(" ", startupNotices));
+        faults.MarkStartupFinished(); // from here a failing UI callback is logged and survived; before it, it ends the process visibly
     }
 
     /// <summary>Logi Cool J surface endpoint (contract docs/contracts/logi-surface-v1.md): current-user pipe, views and intents only.</summary>
@@ -224,10 +257,12 @@ public partial class App : Microsoft.UI.Xaml.Application
     void BindHold(CommandCenterViewModel vm, ISettingsSource settings)
     {
         hold?.Dispose(); hold = null;
-        string shortcut = Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Shortcut;
+        string shortcut;
+        try { shortcut = Services.GetRequiredService<ProtectedSettingsStore>().Persisted.Shortcut; }
+        catch (Exception e) { vm.ReportStatus($"Hold-to-talk is off: the settings could not be read ({e.GetType().Name})."); return; }
         if (!KeyNames.TryParse(shortcut, out int vk)) { vm.ReportStatus($"Hold-to-talk key '{shortcut}' is not recognised; change it in Settings."); return; }
         hold = new HoldToTalkController(new HoldKeyWatcher(vk), new HoldAdapter(Services.GetRequiredService<DictationService>()),
-            () => settings.Current.Style == RecordingStyle.Hold);
+            () => { try { return settings.Current.Style == RecordingStyle.Hold; } catch (Exception) { return false; } }); // read on a pool thread: never throw into the hold chain
         hold.StartFailed += reason => vm.ReportStartFailure(reason); // a refused start (no microphone, permission) is told, not swallowed
         hold.Start();
     }
@@ -272,9 +307,13 @@ public partial class App : Microsoft.UI.Xaml.Application
         quitting = true; quitRequested = true;
         try
         {
-            hold?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
+            var held = hold;
+            held?.Dispose(); toggleKey?.Dispose(); paletteKey?.Dispose(); tray?.Dispose(); // no new input while the last take finishes
             var session = Services is null ? null : new DictationShutdownSession(Services.GetRequiredService<DictationService>());
-            await AppShutdown.RunAsync(session, ShutdownBudget.Default, [cues, surface, probe, Services]);
+            // Dispose only queues the hold's stop; wait (bounded) for that and for any start still opening, so the session is stopped once and
+            // the services are not disposed under a start or stop that is still running.
+            await AppShutdown.RunAsync(session, ShutdownBudget.Default, [cues, surface, probe, Services],
+                LogShutdownProblem, settle: () => held?.Idle() ?? Task.CompletedTask);
         }
         catch (Exception) { }
         finally { Exit(); }

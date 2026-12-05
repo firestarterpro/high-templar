@@ -15,6 +15,9 @@
     <RootNamespace>HighTemplar.WinUI</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="..\..\Assets\*.*" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
     <ProjectReference Include="..\HighTemplar.Engine\HighTemplar.Engine.csproj" />

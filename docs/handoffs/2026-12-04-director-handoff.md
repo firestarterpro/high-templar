@@ -149,3 +149,5 @@ Direction: borrow proven subsystem ideas from Handy (local speech mechanics), do
 **Kept outside this phase:** Gemini model ids, prices and limits; Reddit, YouTube and GitHub retrieval; broad Dark Swarm changes; Fable visual work; Handy's UI.
 
 Phase 5 status (2026-12-05): first slice pushed, see `2026-12-05-phase5-winui-handoff.md`. View models and the Windows composition are tested; the WinUI project is written but uncompiled (needs a Windows build). Next in the sequence: finish Phase 5 gaps (palette window, settings page with cap editing, hold-to-talk, tray), then the generic context, research and PowerMode interfaces, Storage Index integration and the Logi endpoint.
+
+Phase 5 completion (2026-12-05): palette, settings with editable caps, hold-to-talk, tray, recovery, UIA insertion path built and tested where possible; see `2026-12-05-phase5b-winui-handoff.md`. WinUI XAML still uncompiled.

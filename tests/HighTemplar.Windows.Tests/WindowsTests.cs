@@ -109,8 +109,8 @@ public class HoldToTalkTests
         bool down = false; var rec = new Recorder();
         using var c = new HoldToTalkController(new HoldKeyWatcher(0x78, _ => down, TimeSpan.FromMilliseconds(5)), rec, () => true);
         c.Start();
-        await Task.Delay(30); down = true; await Task.Delay(25); down = false; await Task.Delay(40);
-        await c.Idle();
+        await Task.Delay(30); down = true; await Task.Delay(25); down = false;
+        for (int i = 0; i < 100; i++) { await c.Idle(); lock (rec.Calls) if (rec.Calls.Count == 2) break; await Task.Delay(20); }
         Assert.Equal(["start", "stop"], rec.Calls);
     }
 

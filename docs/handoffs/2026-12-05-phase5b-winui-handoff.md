@@ -1,0 +1,31 @@
+# High Templar 2.0: Phase 5 completion handoff (Windows-side)
+
+Date: 2026-12-05. Branch `feature/winui3-2-0` (draft PR 5). Follows `2026-12-05-phase5-winui-handoff.md`.
+
+## Verified (Linux cloud, automated)
+- Main suite 271 passing (includes the generic-layer thread's tests), Windows suite 19 passing, `HighTemplar.sln` builds with 0 errors.
+- **Written, NOT compiled anywhere:** the WinUI project (`PaletteWindow`, `SettingsWindow`, `RecoveryWindow`, rewritten `App.xaml.cs`, csproj asset copy). Same rule as before: `dotnet build src/HighTemplar.WinUI -c Release -r win-x64` on Windows first and expect small XAML/API fixes.
+- **Compiled, never run on Windows:** `TrayIcon` (Shell_NotifyIcon, own message window thread), `CuePlayer` (winmm PlaySound), `FlaUiaProbe.TryInsertIntoEmptyField`.
+
+## Built
+- `SettingsViewModel` + `ISettingsEditor` + `SettingsEditorAdapter` (over `ProtectedSettingsStore.Update`): editable caps (tokens, requests, audio seconds, clipboard excerpt tokens, warn percent), recording style, clipboard policy, offline, sounds, auto mode. Out-of-range values are **refused with messages, never clamped**. The API key is deliberately not on this page.
+- `PaletteViewModel.ExecuteAsync`: modes, toggle, cancel, copy/insert last take, open settings and recovery (via `Navigate`). Ctrl+Alt+P opens it; it hides before acting so the previous app has focus.
+- `RecoveryViewModel`: lists takes whose insertion is not Confirmed (Unconfirmed, Held, CopiedOnly, Failed, Refused, NotAttempted) with copy, copy raw, insert again. **Limit:** it only sees the last three takes (`RecentTranscripts.Capacity`). Longer history needs `ITranscriptHistoryStore` on the transcript store (still open).
+- `TrayViewModel` (menu content, close-to-tray rule) and `TrayIcon` (left click opens, right click menu, Quit exits; the X hides to tray).
+- `HoldToTalkController` + `KeyNames`: hold key from the stored shortcut (default F9) drives `HoldStartAsync/HoldStopAsync` in strict order; active only when Recording style is Hold. In Tap style F9 does nothing; the toggle chord is Ctrl+Alt+Space.
+- `IDictationControl.StateChanged` (default no-op) and `DictationService.StateChanged`; `CommandCenterViewModel.Attach()` keeps the HUD truthful for hold release and silence stop. Start/stop cues play from state changes when Sounds is on.
+- **UIA into insertion:** `IUiaInserter` (implemented by `FlaUiaProbe`). Only writes a writable ValuePattern that is **empty and not a password**, then reads back; that is the only path that reports Confirmed. A non-empty field, failure or no inserter falls back to Ctrl+V paste (Unconfirmed). It applies only to profiles with `AllowUiaValue = true` (none of the defaults set it yet, so paste remains the default until a live check proves a target).
+- `TargetInfo.WindowTitle` (read with GetWindowText; evidence only, not in diagnostics).
+
+## Owner checks on Windows (one bounded run each, with your yes)
+1. Build the WinUI project; paste me the XAML errors if any.
+2. Launch: tray icon appears, X hides to tray, tray Quit exits. HUD does not steal focus.
+3. Ctrl+Alt+Space toggles dictation; Ctrl+Alt+P opens the palette, Enter on a mode switches it.
+4. Settings: change a cap, Save, reopen, meter reflects it; type 5 in requests and confirm it is refused.
+5. Set Recording style to Hold, hold F9 in Notepad, release, confirm text lands.
+6. Browser password field is refused (UIA IsPassword).
+7. Optional: mark one app `AllowUiaValue` and confirm an empty field reports Confirmed.
+
+## Still open
+- `ITranscriptHistoryStore` on the store (recovery beyond three takes), `InsertionTransaction` emission, per-app profiles editor, diagnostics view, the shortcut picker in Settings (the key is stored but only editable through the file today), `Continuous` to hands-free confirmation.
+- Phase 6 (Logi transport spike and endpoint) and the context/research/PowerMode layer belong to other threads.

@@ -239,3 +239,37 @@ public class SettingsAndRecoveryTests
         Assert.Equal("No takes yet.", await p.ExecuteAsync(p.Search("copy").First()));
     }
 }
+
+public class StateFollowingTests
+{
+    sealed class Raising : IDictationControl
+    {
+        public DictationState State { get; set; }
+        public event Action? StateChanged;
+        public void Raise() => StateChanged?.Invoke();
+        public IReadOnlyList<ModeInfo> ListModes() => [];
+        public void SelectMode(DictationMode m) { }
+        public Task ToggleAsync() => Task.CompletedTask;
+        public Task CancelAsync() => Task.CompletedTask;
+    }
+    sealed class NoTakes : ITakeActions
+    {
+        public Task<IReadOnlyList<TranscriptSummary>> ListAsync() => Task.FromResult<IReadOnlyList<TranscriptSummary>>([]);
+        public Task<string> CopyAsync(Guid id, bool raw) => Task.FromResult("");
+        public Task<string> InsertAsync(Guid id, bool raw) => Task.FromResult("");
+    }
+    sealed class Cfg : ISettingsSource { public DictationSettings Current { get; } = new(); }
+
+    [Fact]
+    public void The_hud_follows_state_changes_that_no_button_caused()
+    {
+        var d = new Raising();
+        var vm = new CommandCenterViewModel(d, new NoTakes(), new NullUsageMeter(), new Cfg());
+        vm.Attach();
+        d.State = DictationState.Listening; d.Raise();
+        Assert.True(vm.Hud.IsVisible);
+        Assert.Equal("Listening", vm.Hud.Label);
+        d.State = DictationState.Idle; d.Raise();
+        Assert.False(vm.Hud.IsVisible);
+    }
+}

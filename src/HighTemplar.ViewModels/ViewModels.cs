@@ -24,6 +24,8 @@ public abstract class ObservableBase : INotifyPropertyChanged
 public interface IDictationControl
 {
     DictationState State { get; }
+    /// <summary>Raised when dictation changes state (hold release, silence stop, failure). Optional: sources without it rely on explicit refreshes.</summary>
+    event Action? StateChanged { add { } remove { } }
     IReadOnlyList<ModeInfo> ListModes();
     void SelectMode(DictationMode mode);
     Task ToggleAsync();
@@ -37,8 +39,15 @@ public interface ITakeActions
     Task<string> InsertAsync(Guid id, bool raw);
 }
 
-public sealed class DictationControlAdapter(DictationService service) : IDictationControl
+public sealed class DictationControlAdapter : IDictationControl
 {
+    readonly DictationService service;
+    public event Action? StateChanged;
+    public DictationControlAdapter(DictationService service)
+    {
+        this.service = service;
+        service.StateChanged += _ => StateChanged?.Invoke();
+    }
     public DictationState State => service.State;
     public IReadOnlyList<ModeInfo> ListModes() => service.ListModes();
     public void SelectMode(DictationMode mode) => service.SelectMode(mode);
@@ -109,6 +118,9 @@ public sealed class CommandCenterViewModel(IDictationControl dictation, ITakeAct
         Usage.Update(meter.Snapshot(settings.Current.Caps));
         Hud.State = dictation.State;
     }
+
+    /// <summary>Follows dictation state changes that no button caused (hold release, silence stop) so the HUD stays truthful. Call once from the host.</summary>
+    public void Attach() => dictation.StateChanged += () => Hud.State = dictation.State;
 
     public void ReportStatus(string text) => Status = text;
     public async Task SelectModeAsync(DictationMode mode) { dictation.SelectMode(mode); await RefreshAsync(); Status = $"Mode: {CurrentMode?.Name}"; }

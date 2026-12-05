@@ -1,0 +1,27 @@
+<Window x:Class="HighTemplar.WinUI.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="High Templar settings">
+  <ScrollViewer>
+    <StackPanel Padding="24" Spacing="12" MaxWidth="560">
+      <TextBlock Text="Daily caps" Style="{StaticResource SubtitleTextBlockStyle}"/>
+      <NumberBox x:Name="TokensBox" Header="Rewrite tokens per day" SpinButtonPlacementMode="Hidden"/>
+      <NumberBox x:Name="RequestsBox" Header="Rewrite requests per day" SpinButtonPlacementMode="Hidden"/>
+      <NumberBox x:Name="AudioBox" Header="Audio seconds per day" SpinButtonPlacementMode="Hidden"/>
+      <NumberBox x:Name="ClipboardBox" Header="Clipboard excerpt tokens" SpinButtonPlacementMode="Hidden"/>
+      <NumberBox x:Name="WarnBox" Header="Warn at percent of a cap" SpinButtonPlacementMode="Hidden"/>
+      <Button Content="Reset caps to defaults" Click="OnResetCaps"/>
+
+      <TextBlock Text="Dictation" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+      <ComboBox x:Name="StyleBox" Header="Recording style" SelectionChanged="OnStyleChanged"/>
+      <ComboBox x:Name="ClipboardBoxPolicy" Header="After inserting, the clipboard" SelectionChanged="OnPolicyChanged"/>
+      <ToggleSwitch x:Name="AutoModeSwitch" Header="Pick the mode automatically" Toggled="OnToggled"/>
+      <ToggleSwitch x:Name="OfflineSwitch" Header="Use offline transcription" Toggled="OnToggled"/>
+      <ToggleSwitch x:Name="SoundsSwitch" Header="Start and stop sounds" Toggled="OnToggled"/>
+
+      <Button Content="Save" Style="{StaticResource AccentButtonStyle}" Click="OnSave"/>
+      <TextBlock x:Name="MessageText"/>
+      <TextBlock x:Name="ErrorText" Foreground="OrangeRed" TextWrapping="Wrap"/>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

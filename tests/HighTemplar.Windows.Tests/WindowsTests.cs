@@ -36,3 +36,14 @@ public class HoldKeyWatcherTests
         Assert.Equal(1, released);
     }
 }
+
+public class ControlHeuristicsTests
+{
+    [Theory]
+    [InlineData("Edit", 0x20L, true)]
+    [InlineData("edit", 0x30L, true)]
+    [InlineData("Edit", 0x10L, false)]
+    [InlineData("Chrome_RenderWidgetHostHWND", 0x20L, false)]
+    public void Password_edits_are_detected_by_class_and_style(string cls, long style, bool expected) =>
+        Assert.Equal(expected, ControlHeuristics.IsPasswordEdit(cls, style));
+}

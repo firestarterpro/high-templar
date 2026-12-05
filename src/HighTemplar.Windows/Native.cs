@@ -22,6 +22,16 @@ internal static class Native
         [FieldOffset(8)] public KeybdInput Ki;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GuiThreadInfo
+    {
+        public int Size; public uint Flags; public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int L, T, R, B;
+    }
+    public const int GwlStyle = -16;
+    public const long EsPassword = 0x20;
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint hwnd, StringBuilder name, int max);
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);

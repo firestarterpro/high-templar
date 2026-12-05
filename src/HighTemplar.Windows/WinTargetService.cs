@@ -23,6 +23,7 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
         string name = "";
         try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
         var profile = AppProfiles.Find(name, profiles);
+        var (control, isPassword) = FocusedControl(hwnd);
         return new()
         {
             WindowHandle = hwnd,
@@ -32,8 +33,25 @@ public sealed class WinTargetService(int ownProcessId, Func<bool>? selfElevated 
             Class = profile?.Class ?? TargetClass.Unknown,
             IsElevated = IsElevated((int)pid),
             SelfElevated = selfElevated?.Invoke() ?? IsElevated(ownProcessId),
+            ControlKey = control,
+            IsProtectedField = isPassword,
             IsHighTemplar = pid == ownProcessId,
         };
+    }
+
+    /// <summary>
+    /// Focused control of the foreground thread. Detects classic Win32 password edits (ES_PASSWORD). Browser and UWP password fields
+    /// need UI Automation (IsPassword) and are NOT detected yet.
+    /// </summary>
+    static (string Key, bool Password) FocusedControl(nint top)
+    {
+        uint tid = Native.GetWindowThreadProcessId(top, out _);
+        var gti = new Native.GuiThreadInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<Native.GuiThreadInfo>() };
+        if (!Native.GetGUIThreadInfo(tid, ref gti) || gti.Focus == 0) return ("", false);
+        var cls = new StringBuilder(64);
+        Native.GetClassName(gti.Focus, cls, cls.Capacity);
+        long style = (long)Native.GetWindowLongPtr(gti.Focus, Native.GwlStyle);
+        return ($"{gti.Focus:x}", ControlHeuristics.IsPasswordEdit(cls.ToString(), style));
     }
 
     static bool IsElevated(int pid)

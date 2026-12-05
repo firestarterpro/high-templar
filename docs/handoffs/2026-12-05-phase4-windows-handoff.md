@@ -17,7 +17,8 @@ Compiles (`net8.0-windows`, `EnableWindowsTargeting`) in the Linux cloud contain
 `tests/HighTemplar.Windows.Tests`: 2 pass (chunker, hold watcher). Main suite still 224 pass.
 
 ## Not done yet (Phase 4 remainder)
-- UIA value writes and control-level evidence (`ControlKey`, `IsProtectedField`, `SupportsUiaValue` are never set yet, so password fields are NOT detected until UIA lands: do not ship without it).
+- Added after the first slice: focused control key and classic Win32 password-edit detection (ES_PASSWORD) via GetGUIThreadInfo, with a pure tested heuristic (6 Windows tests pass).
+- Still open: **browser, UWP and WinUI password fields are NOT detected** (needs UI Automation `IsPassword`), and UIA value writes (`SupportsUiaValue` is never set). Do not ship without UIA.
 - Toggle hotkey registration (`RegisterHotKey` needs the WinUI window handle, Phase 5) and a start cue sound.
 - Window title in `TargetInfo`.
 - The `Continuous` to hands-free mapping still needs owner confirmation.

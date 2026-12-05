@@ -100,7 +100,7 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 {
                     ["state"] = StateName(dictation.State), ["mode"] = (int)current, ["modeLabel"] = ModeCatalog.Visible.FirstOrDefault(m => m.Mode == current)?.Name ?? current.ToString(),
                     ["armedMode"] = null, ["activeTranscriptId"] = t?.Id.ToString(), ["target"] = t is null ? "" : t.TargetApp,
-                    ["provider"] = settings.Current is { } ? (t?.Provider ?? ProviderId.None).ToString() : "None",
+                    ["provider"] = (t?.Provider ?? ProviderId.None).ToString(),
                     ["clipboardPolicy"] = settings.Current.ClipboardPolicy.ToString(),
                     ["lastInsertion"] = t?.LastInsertion?.Outcome.ToString() ?? "NotAttempted",
                     ["failureReason"] = lastFailure == ReasonCode.None ? null : lastFailure.ToString(),

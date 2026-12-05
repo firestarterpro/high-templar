@@ -179,6 +179,20 @@ public class UiaInsertionTests
         Assert.Equal(InsertionOutcome.Refused, r.Outcome);
         Assert.Equal(0, u.Calls);
     }
+
+    [Fact]
+    public async Task Preserve_previous_policy_skips_clipboard_on_confirmed_uia_and_never_restores_on_unconfirmed_paste()
+    {
+        var u = new Inserter(UiaInsertOutcome.Confirmed);
+        var svc = new WinInsertionService(new Targets(Target()), new ClipboardAccess(), Profiles, u);
+        var confirmed = await svc.InsertAsync(new(Target(), "hello", ClipboardPolicy.PreservePreviousText, Guid.NewGuid()), default);
+        Assert.Equal(InsertionOutcome.Confirmed, confirmed.Outcome);
+        Assert.Equal(ReasonCode.None, confirmed.ClipboardReason);
+
+        var unconfirmed = ClipboardPolicies.Decide(ClipboardPolicy.PreservePreviousText, false, InsertionOutcome.Unconfirmed);
+        Assert.Equal(ClipboardAction.KeepDictated, unconfirmed.Action);
+        Assert.Equal(ReasonCode.ClipboardRestoreSkippedUnconfirmed, unconfirmed.Reason);
+    }
 }
 
 public class WindowClassTests

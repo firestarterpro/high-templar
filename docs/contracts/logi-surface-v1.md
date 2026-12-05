@@ -39,7 +39,7 @@ Server:
 {"kind":"res","name":"hello","body":{"ok":true,"contract":{"major":1,"minor":0},"server":"high-templar","serverVersion":"x.y.z",
  "views":["service","session","modes","takes","lens","selection","usage"],
  "intents":["record.toggle","…"],
- "capabilities":{"lens.grid":true,"lens.focus":false,"selection.range":false,"pack.set":false,"record.hold":true},
+ "capabilities":{"lens.grid":true,"lens.focus":false,"selection.range":false,"pack.set":false,"record.hold":false},
  "limits":{"maxRecent":3,"previewChars":24}}}
 ```
 

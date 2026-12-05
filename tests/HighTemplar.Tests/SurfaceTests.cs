@@ -297,6 +297,7 @@ public class SurfaceEndpointTests
         Assert.True(caps["lens.grid"]!.GetValue<bool>());
         Assert.False(caps["lens.focus"]!.GetValue<bool>());
         Assert.False(caps["pack.set"]!.GetValue<bool>());
+        Assert.False(caps["record.hold"]!.GetValue<bool>());
         Assert.Contains("selection.step", again.Body["intents"]!.AsArray().Select(n => n!.GetValue<string>()));
 
         var bad = new SurfaceEndpoint(new FakeHost(), new UnavailableChunkEditor());

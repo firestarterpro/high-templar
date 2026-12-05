@@ -100,7 +100,6 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
     readonly HashSet<string> subscribed = [];
     LensSession? lens;
     bool greeted;
-    TextRef lastRendered;
 
     public bool Greeted => greeted;
     public bool VersionMismatch { get; private set; }
@@ -185,7 +184,6 @@ public sealed class SurfaceEndpoint(ISurfaceHost host, ISelectedChunkEditor edit
         var s = b?["surface"] as JsonObject;
         var metrics = new SurfaceMetrics(Clamp(s, "rows", 3, 1, 8), Clamp(s, "cols", 3, 1, 8), Clamp(s, "maxCharsPerTile", 34, 8, 200), Clamp(s, "maxLines", 3, 1, 8));
         if (lens is null) lens = new(metrics, allowRange); else lens.Relayout(metrics);
-        lastRendered = default;
         var caps = new JsonObject(); foreach (var (k, v) in Capabilities) caps[k] = v;
         return SurfaceMessage.Response(req, true, new JsonObject
         {

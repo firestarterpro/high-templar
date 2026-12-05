@@ -133,8 +133,10 @@ public interface IContextSource
 }
 
 /// <summary>Project facts from the Storage Index snapshot. Read-only.</summary>
-public sealed class StorageIndexContextSource(IProjectCatalog catalog) : IContextSource
+public sealed class StorageIndexContextSource : IContextSource
 {
+    public StorageIndexContextSource(IProjectCatalog catalog) => ArgumentNullException.ThrowIfNull(catalog);
+
     public string Name => "storage-index";
 
     public Task<IReadOnlyList<ContextItem>> RetrieveAsync(ContextQuery q, CancellationToken ct)

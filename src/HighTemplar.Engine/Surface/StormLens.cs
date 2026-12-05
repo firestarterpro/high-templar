@@ -9,15 +9,43 @@ public readonly record struct TextRef(Guid TranscriptId, string Field, string Ve
     public const string Raw = "raw", Transformed = "transformed";
     public static string VersionOf(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..8].ToLowerInvariant();
     public static TextRef For(Guid id, string field, string text) => new(id, field, VersionOf(text));
+}
 
-    // A protected text's version (and the chunk ids derived from it) must not be a guessable hash of the words: a short dictated password
-    // would be recoverable offline from the 32-bit unsalted digest that goes out on the pipe. A per-process secret keeps the version stable
-    // for stale-selection checks within this run and meaningless outside it.
-    static readonly byte[] ProtectedKey = RandomNumberGenerator.GetBytes(32);
+/// <summary>
+/// Issues the ref a control surface sees for a PROTECTED text (a take dictated into a password or other protected field). Nothing it
+/// returns is derived from the words: the version token comes from the take id and a monotonic counter, and the counter moves only when
+/// the text differs from the one seen before, so stale-selection checks still work. The text is compared to a private in-memory witness
+/// to notice a change; the witness is never published, logged or persisted. The chunk id is derived from the published version, so it
+/// is just as meaningless outside this process.
+/// </summary>
+public sealed class ProtectedRefIssuer
+{
+    const int Remembered = 16;
+    readonly object gate = new();
+    readonly Dictionary<(Guid Id, string Field), (string Witness, long Serial)> seen = [];
+    long counter;
 
-    /// <summary>Like <see cref="For"/>, but the version is keyed with a per-process secret so it reveals nothing about the text.</summary>
-    public static TextRef ForProtected(Guid id, string field, string text) =>
-        new(id, field, Convert.ToHexString(HMACSHA256.HashData(ProtectedKey, Encoding.UTF8.GetBytes(text)))[..8].ToLowerInvariant());
+    public TextRef Issue(Guid id, string field, string text)
+    {
+        string witness = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        long serial;
+        lock (gate)
+        {
+            if (!seen.TryGetValue((id, field), out var known) || known.Witness != witness)
+            {
+                if (seen.Count >= Remembered) seen.Clear(); // forgetting only costs one extra republish
+                known = (witness, ++counter);
+                seen[(id, field)] = known;
+            }
+            serial = known.Serial;
+        }
+        return new(id, field, Hex($"v|{id:N}|{serial}"));
+    }
+
+    /// <summary>The single chunk id of a protected text's masked page, derived from its published version.</summary>
+    public static string ChunkId(TextRef published) => "c" + Hex($"c|{published.TranscriptId:N}|{published.Version}");
+
+    static string Hex(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..8].ToLowerInvariant();
 }
 
 /// <summary>What the surface can draw, from its <c>hello</c>.</summary>
@@ -142,17 +170,27 @@ public sealed record SelectionState(TextRef TextRef, string AnchorChunkId, strin
 /// <summary>
 /// One surface's lens and selection over one text version. Intents name chunk ids only; offsets from a surface are never trusted.
 /// Selection never changes the text. When the text version changes, the selection moves to the chunk covering the same offset.
+/// A protected text is the exception to chunking: it is published as ONE masked chunk on one page, with a ref that is not derived from
+/// the words, so nothing a surface can observe (chunk, page or cell counts, ids, versions) reveals how long or what the text is. The real
+/// text stays in this object only so that an explicit local copy can still copy it.
 /// </summary>
 public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 {
+    /// <summary>What a masked cell shows, and what a masked preview shows (constant length).</summary>
+    public const string Mask = "•••";
+
     string text = "";
-    TextRef current;
+    TextRef hostRef, published;
     bool live, isProtected;
     IReadOnlyList<Chunk> chunks = [];
     int anchor = -1, active = -1, page;
+    readonly ProtectedRefIssuer issuer = new();
 
     public SurfaceMetrics Metrics { get; set; } = metrics;
-    public TextRef TextRef => current;
+    /// <summary>The ref the surface sees: the host's for ordinary text, a take-id and counter token for protected text.</summary>
+    public TextRef TextRef => published;
+    /// <summary>The ref the host gave with the loaded text; only for noticing that the host's text changed. Never published.</summary>
+    public TextRef HostRef => hostRef;
     public string Text => text;
     public int ChunkCount => chunks.Count;
     public bool HasText => chunks.Count > 0;
@@ -164,18 +202,36 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
     /// </summary>
     public bool Protected => isProtected;
 
-    /// <summary>Changes the attributes of the text already loaded without touching the chunks, the selection or the page.</summary>
-    public void SetFlags(bool isLive, bool protectedText) { live = isLive; isProtected = protectedText; }
+    IReadOnlyList<Chunk> BuildChunks()
+    {
+        if (!isProtected) return StormChunker.Chunk(text, hostRef.Version, Metrics);
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        return [new Chunk(ProtectedRefIssuer.ChunkId(published), 0, 0, text.Length, Mask, false, false, false)];
+    }
+
+    /// <summary>Changes the attributes of the text already loaded. A change of the protected flag re-cuts the text (masked single chunk or ordinary chunks) and puts the selection back at the start.</summary>
+    public void SetFlags(bool isLive, bool protectedText)
+    {
+        live = isLive;
+        if (protectedText == isProtected) return;
+        isProtected = protectedText;
+        published = protectedText ? issuer.Issue(hostRef.TranscriptId, hostRef.Field, text) : hostRef;
+        chunks = BuildChunks();
+        anchor = active = chunks.Count > 0 ? 0 : -1;
+        page = 0;
+    }
 
     /// <summary>Load a text version. Returns true when an existing selection was carried across a version change.</summary>
     public bool Load(TextRef r, string newText, bool isLive, bool protectedText = false)
     {
         // A selection is carried across versions of the SAME transcript (raw to transformed). A different transcript starts at its first chunk.
-        bool sameTranscript = current != default && current.TranscriptId == r.TranscriptId;
-        int carryOffset = sameTranscript && active >= 0 && active < chunks.Count ? chunks[active].Start : -1;
-        bool changed = sameTranscript && current.Version != r.Version;
-        current = r; text = newText; live = isLive; isProtected = protectedText;
-        chunks = StormChunker.Chunk(newText, r.Version, Metrics);
+        bool sameTranscript = hostRef != default && hostRef.TranscriptId == r.TranscriptId;
+        bool sameShape = !isProtected && !protectedText; // a masked single chunk has no offsets to carry
+        int carryOffset = sameTranscript && sameShape && active >= 0 && active < chunks.Count ? chunks[active].Start : -1;
+        bool changed = sameTranscript && hostRef.Version != r.Version;
+        hostRef = r; text = newText; live = isLive; isProtected = protectedText;
+        published = protectedText ? issuer.Issue(r.TranscriptId, r.Field, newText) : r;
+        chunks = BuildChunks();
         if (chunks.Count == 0) { anchor = active = -1; page = 0; return false; }
         if (!sameTranscript) { anchor = active = 0; page = 0; return false; }
         if (carryOffset >= 0 && changed)
@@ -190,21 +246,24 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 
     public void Relayout(SurfaceMetrics m)
     {
-        if (current == default) { Metrics = m; return; }
+        if (hostRef == default) { Metrics = m; return; }
         int offset = active >= 0 && active < chunks.Count ? chunks[active].Start : 0;
         Metrics = m;
-        chunks = StormChunker.Chunk(text, current.Version, m);
+        chunks = BuildChunks();
         if (chunks.Count == 0) { anchor = active = -1; page = 0; return; }
         active = anchor = Math.Max(0, chunks.ToList().FindLastIndex(c => c.Start <= offset));
-        page = chunks.Count == 0 ? 0 : active / m.PageSize;
+        page = active / m.PageSize;
     }
 
     public int PageCount => chunks.Count == 0 ? 0 : (chunks.Count + Metrics.PageSize - 1) / Metrics.PageSize;
 
-    /// <summary>One page of cells. Text is masked when privacy blank is on, when the loaded text is protected, or when the caller says so (never less masked).</summary>
+    /// <summary>
+    /// One page of cells. Text is masked when privacy blank is on, when the loaded text is protected, or when the caller says so (never less
+    /// masked). A protected text collapses to one masked cell on one page whatever its length, so counts and fill reveal nothing.
+    /// </summary>
     public LensPage Page(bool privacyBlank, bool protectedTarget = false)
     {
-        protectedTarget |= isProtected;
+        if (isProtected || protectedTarget) return MaskedPage();
         int size = Metrics.PageSize, first = page * size;
         int lo = active >= 0 ? Math.Min(anchor, active) : -1, hi = active >= 0 ? Math.Max(anchor, active) : -1;
         var cells = new List<LensCell>();
@@ -215,14 +274,30 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
             if (i >= chunks.Count) { cells.Add(new(r, c, "", -1, "", false, "empty", false, false)); continue; }
             var ch = chunks[i];
             string role = lo < 0 || i < lo || i > hi ? "chunk" : lo == hi ? "selected" : i == lo ? "rangeStart" : i == hi ? "rangeEnd" : "inRange";
-            string shown = privacyBlank || protectedTarget ? "•••" : ch.Text;
-            cells.Add(new(r, c, ch.Id, i, shown, !privacyBlank && !protectedTarget && ch.Truncated, role, ch.ContinuesFromPrevious, ch.ContinuesToNext));
+            string shown = privacyBlank ? Mask : ch.Text;
+            cells.Add(new(r, c, ch.Id, i, shown, !privacyBlank && ch.Truncated, role, ch.ContinuesFromPrevious, ch.ContinuesToNext));
         }
-        return new(current, "grid", Metrics.Rows, Metrics.Cols, page, PageCount, chunks.Count, page > 0, page < PageCount - 1, live, cells);
+        return new(published, "grid", Metrics.Rows, Metrics.Cols, page, PageCount, chunks.Count, page > 0, page < PageCount - 1, live, cells);
+    }
+
+    LensPage MaskedPage()
+    {
+        // The page never depends on the text beyond "there is some": one cell, one page, constant mask, no continuation marks.
+        var r = isProtected ? published : issuer.Issue(hostRef.TranscriptId, hostRef.Field, text);
+        bool has = chunks.Count > 0;
+        int size = Metrics.PageSize;
+        var cells = new List<LensCell>();
+        for (int k = 0; k < size; k++)
+        {
+            int row = k / Math.Max(1, Metrics.Cols), col = k % Math.Max(1, Metrics.Cols);
+            cells.Add(k == 0 && has ? new(row, col, ProtectedRefIssuer.ChunkId(r), 0, Mask, false, "selected", false, false)
+                                    : new(row, col, "", -1, "", false, "empty", false, false));
+        }
+        return new(r, "grid", Metrics.Rows, Metrics.Cols, 0, has ? 1 : 0, has ? 1 : 0, false, false, live, cells);
     }
 
     public SelectionState? Selection => active < 0 ? null
-        : new(current, chunks[anchor].Id, chunks[active].Id, Math.Min(anchor, active), Math.Max(anchor, active), chunks.Count);
+        : new(published, chunks[anchor].Id, chunks[active].Id, Math.Min(anchor, active), Math.Max(anchor, active), chunks.Count);
 
     int IndexOf(string id) => chunks.ToList().FindIndex(c => c.Id == id);
 
@@ -238,7 +313,7 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
 
     public ReasonCode Set(string chunkId, TextRef? expected = null)
     {
-        if (expected is { } e && e != current) return ReasonCode.StaleSelection;
+        if (expected is { } e && e != published) return ReasonCode.StaleSelection;
         int i = IndexOf(chunkId);
         if (i < 0) return ReasonCode.StaleSelection;
         anchor = active = i; page = i / Metrics.PageSize;
@@ -295,5 +370,5 @@ public sealed class LensSession(SurfaceMetrics metrics, bool allowRange)
         return text[s..e].Trim();
     }
 
-    public ChunkRef? SelectedChunkRef => active < 0 ? null : new(current.TranscriptId, current.Version, chunks[Math.Min(anchor, active)].Id);
+    public ChunkRef? SelectedChunkRef => active < 0 ? null : new(published.TranscriptId, published.Version, chunks[Math.Min(anchor, active)].Id);
 }

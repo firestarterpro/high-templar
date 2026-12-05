@@ -8,6 +8,7 @@
       "transform": "Succeeded",
       "insertion": "NotAttempted",
       "target": "notepad",
+      "protected": false,
       "preview": "Synthetic second take f\u2026"
     },
     {
@@ -18,6 +19,7 @@
       "transform": "NotAttempted",
       "insertion": "Unconfirmed",
       "target": "notepad",
+      "protected": false,
       "preview": "Synthetic first take. I\u2026"
     }
   ]

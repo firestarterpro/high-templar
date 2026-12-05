@@ -243,12 +243,13 @@ public class Pass2EngineSurfaceTests
     [Fact]
     public async Task A_protected_texts_version_does_not_reveal_a_hash_of_the_words()
     {
-        var secret = TextRef.ForProtected(Id, "raw", "hunter2");
+        var issuer = new ProtectedRefIssuer();
+        var secret = issuer.Issue(Id, "raw", "hunter2");
         Assert.NotEqual(TextRef.VersionOf("hunter2"), secret.Version);
-        Assert.Equal(secret, TextRef.ForProtected(Id, "raw", "hunter2")); // stable within the process, so stale-selection checks still work
-        Assert.NotEqual(secret.Version, TextRef.ForProtected(Id, "raw", "hunter3").Version);
+        Assert.Equal(secret, issuer.Issue(Id, "raw", "hunter2")); // stable for the same text, so stale-selection checks still work
+        Assert.NotEqual(secret.Version, issuer.Issue(Id, "raw", "hunter3").Version);
 
-        var host = new Pass2EngineHost { ActiveFn = () => new(TextRef.ForProtected(Id, "raw", "hunter2 is the password"), "hunter2 is the password", false, true) };
+        var host = new Pass2EngineHost { ActiveFn = () => new(TextRef.For(Id, "raw", "hunter2 is the password"), "hunter2 is the password", false, true) };
         var ep = await Ready(host);
         var snap = await ep.HandleAsync(Req("view.subscribe", new() { ["view"] = "lens" }), default);
         Assert.DoesNotContain(TextRef.VersionOf("hunter2 is the password"), snap.Body!.ToJsonString());

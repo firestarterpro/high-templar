@@ -4,6 +4,7 @@
   "modeLabel": "Clean",
   "armedMode": null,
   "activeTranscriptId": "<guid>",
+  "activeProtected": false,
   "target": "notepad",
   "provider": "Groq",
   "clipboardPolicy": "KeepDictatedText",

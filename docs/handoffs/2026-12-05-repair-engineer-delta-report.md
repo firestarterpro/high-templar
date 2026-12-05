@@ -120,6 +120,26 @@ AGY's second pass reached me late: the owner had pasted it in the thread and I m
 
 A fresh set of four reviewers read the merged pass-2 diff looking for regressions and new defects. They reported 38 items. Fixed in `repair/pass2b-*` and merged: unreadable UIA values treated as empty; a late write after a timeout; the foreground check missing on the UIA path; a window where a timed-out write could also be pasted; a held modifier being released by the injected chord; tray tests that passed silently; tray teardown that could skip the quit message; a disposed token read in the hold watcher; a throwing mic-fallback subscriber failing dictation; a protected take that could still be typed elsewhere or rewritten; hands-free sessions using a stale destination; a stale toggle starting a recording on a stop request; integer wrap in step arithmetic; a retry rule that gave up too eagerly; an unbounded stop during Arming; a startup failure swallowed by the unhandled-exception hook; log rotation failure disabling logging; shutdown reading the wrong active signal; cookies retained by the new HTTP handler; and two timing-dependent tests. Deferred with the limits stated above: per-process (not per-control) trust in classic Win32 hosts, a copy-only take captured while High Templar is in front, a printable hold key, the 15 ms chord gap, and an empty preference book cached after a failed first read.
 
+## 2d. Owner decisions, pass 3 (2026-12-05 11:29 UTC): bounded deltas only
+
+The architecture above was not reopened. Five owner picks were implemented, each with tests. Nothing visual was started.
+
+| # | Decision | What changed | Tests | Remaining limit |
+|---|---|---|---|---|
+| 1 | No in-speech transcript text for the freeze | `hello` advertises `transcript.partial: false`. While speaking, the host publishes only recording and listening state (`session.state`); the lens keeps the previous take with `live: false`; chunks appear after a completed pause or segment. Contract sections 4 and 5.2 say so and point to the post-freeze Parakeet/Silero revisit. | capability present and false; no view carries partial, interim or stream; lens stays on the previous take while Listening; contract text check | Real partial transcription is not built (owner: revisit after freeze). |
+| 2 | Per-minute provider limits for High Templar's own calls | `UsageCaps` gained speech 20 req/min, 2,000 req/day, 7,200 audio s/hour and text 30 req/min, 8,000 tokens/min (adjustable, zero disables). `UsageMeter` is the limiter: sliding windows, waits up to 8 s for a full window, then speech falls back to offline when available or the take fails with `ProviderLimitReached`; a rewrite is held raw with no provider call. Admission runs per retry attempt. A read-only `UsageMeter.Capacity` model exposes used / limit / seconds-until-free. Settings Save now starts from the saved caps, so the page cannot reset the new fields. `ProviderLimitReached` maps to the surface code `cap_reached`. | 37 limiter tests (meter and pipeline) plus a Settings regression test | Minute and hour windows are in memory (reset on restart); token counts are estimates; no UI to edit the new caps; Capacity is not yet published on the pipe or in any view. Dark Swarm stays the broader routing layer. |
+| 3 | Reject printable hold keys | `KeyNames.TryParse` accepts only F1 to F24, Pause, ScrollLock, Insert, Home, End, PageUp, PageDown, CapsLock. Letters, digits, Space and all other printable keys are refused, with a Settings message that says why. | rejection cases A, z, 7, Space, ; , . - / Enter Tab Backspace; F9 stays valid | A previously saved printable key is refused at load and falls back to the default. |
+| 4 | Keep dictated text out of Windows clipboard history and cloud clipboard | Unchanged: already implemented (history exclusion on every insertion paste). Transcript recovery in High Templar stays authoritative. | existing tests | none new |
+| 5 | Sticky protected takes, masked metadata only for Logi | A protected lens collapses to one constant masked chunk on one page (no length leak); refs are issued by `ProtectedRefIssuer` (take id plus a counter), not derived from the words; `selection.transform` and `selection.insert` answer `protected_target`; copy stays allowed and carries no text; the takes view shows a constant mask preview, `protected` flags, and no target label. Logi parses `lens.protected`, `takes[].protected`, `session.activeProtected` and receives masked metadata only. Contract section 9 states exactly what Logi gets. | new protected-surface suite (byte-identical lenses of different lengths, non-text refs, flag flip republish, transform and insert refusal in every shape); Logi parser test | Provider name still shown for a protected take; unverified-protection copy-only takes are not masked; whitespace-only protected text answers `not_found`. |
+
+Boundary and finish line are recorded in `docs/handoffs/2026-12-04-director-handoff.md` (Dark Swarm is never on the Start, Speak, Transcribe, Transform, Insert path; protected takes, secrets and credentials never go through hosted NIM).
+
+Fixtures changed (additive fields only): `view.lens.json`, `view.session.json`, `view.takes.json`, copied into Logi.
+
+Checkpoint after pass 3 (this PC, [auto], run once): `HighTemplar.sln` builds with 0 warnings and 0 errors; main tests 600/600, Windows tests 197/197, speech tests 5/5; `dotnet build src/HighTemplar.WinUI -c Release -r win-x64` clean with 0 warnings. Logi surface tests 48/48.
+
+Commits: High Templar `repair/functional-2026-12-05` at the commit that contains this file, on top of 4829507 (merges `db727a2` limits and `09a535d` surface, plus `6e38a99` hold keys and `973d9fc` handoff); Logi `feature/high-templar-surface` at `17745a3` (on top of `cbdc8f7`).
+
 ## 3. Reasoning behind the main decisions
 - **Fail closed on unknown protection.** A password in a browser field is worse than one extra copy-only take. The cost is limited to cases where UIA gave no answer.
 - **One gate per layer, not one global lock.** The endpoint gate guards state, the connection lock guards wire order, and the insertion gate guards clipboard plus keystrokes, so none of them holds across a slow external call except the insertion gate, which must.
@@ -128,10 +148,10 @@ A fresh set of four reviewers read the merged pass-2 diff looking for regression
 - **Disproved nothing** because every reproduced item had a failing test or a code path behind it; items I could not reproduce are listed in section 4 as not done, not as disproven.
 
 ## 4. Not done / still unverified
-- Owner decisions open: in-speech text on the keypad (S2a), per-minute rate tracking (M3), printable hold keys (M4), Win+V recovery removed for dictated text, re-insert of a take dictated into a protected field is refused (copy stays allowed).
+- Owner decisions: all five are now decided and implemented (section 2d). Still open after the freeze: real partial transcription (Parakeet/Silero), publishing provider capacity on the pipe, and editing the new caps in Settings.
 - Physical checks remain: tray Quit, browser password field refusal live, F9 hold-to-talk, late paste timing, and all Logi hardware items.
 - The repo-intelligence index does not cover the 2.0 worktree, so no index search was run for this work.
 - The surface path does not write to the transaction log; hold during Arming drops audio; UIA3 apartment behaviour is unverified.
 
 ## 5. Next
-AGY re-reviews this branch. If the functional baseline is cleared, AGY owns the native WinUI build; Fable is deferred to an optional light polish pass.
+AGY delta-re-reviews the commits in section 2d. If the functional baseline is cleared, AGY owns the native WinUI build; Fable is deferred to an optional light polish pass.

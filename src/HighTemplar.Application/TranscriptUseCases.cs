@@ -29,7 +29,7 @@ public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStor
         var found = await Find(id, ct);
         if (!found.Ok) return found;
         // A take dictated into a password or other protected field is never sent to a rewrite provider.
-        if (found.Value!.ProtectedDestination) return Result<Transcript>.Fail(ReasonCode.TargetProtectedField, "This take was dictated into a protected field, so it is not rewritten.");
+        if (found.Value!.IsProtected()) return Result<Transcript>.Fail(ReasonCode.TargetProtectedField, "This take was dictated into a protected field, so it is not rewritten.");
         var t = found.Value! with { Mode = mode ?? found.Value!.Mode };
         var outcome = await pipeline.RunAsync(new ModeRequest(t.RawText, t.Mode, new TargetInfo { AppLabel = t.TargetApp }, settings.Current, Guid.Empty, t.TakeId), ct);
         bool useful = outcome.Outcome is TransformOutcome.Succeeded or TransformOutcome.Skipped;
@@ -53,11 +53,16 @@ public sealed class TranscriptUseCases(RecentTranscripts recent, ITranscriptStor
         return result.Outcome == InsertionOutcome.CopiedOnly ? Result<InsertionResult>.Success(result) : Result<InsertionResult>.Fail(result.Reason, result.Message);
     }
 
-    /// <summary>Insert again into whatever destination is current now. Refuses when High Templar itself has focus or the field is protected.</summary>
+    /// <summary>
+    /// Insert again into whatever destination is current now. Refuses when High Templar itself has focus or the destination is protected,
+    /// and refuses a take that was itself dictated into a protected field (its words are never typed into another window).
+    /// <see cref="CopyAsync"/> stays available for such a take: copying is an explicit owner action.
+    /// </summary>
     public async Task<Result<InsertionResult>> InsertAsync(Guid id, bool raw = false, CancellationToken ct = default)
     {
         var found = await Find(id, ct);
         if (!found.Ok) return Result<InsertionResult>.Fail(found.Reason, found.Message);
+        if (found.Value!.IsProtected()) return Result<InsertionResult>.Fail(ReasonCode.TargetProtectedField, TargetEvaluator.Explain(ReasonCode.TargetProtectedField));
         var target = await targets.CaptureAsync(ct);
         var check = TargetEvaluator.Evaluate(target, target);
         if (check != ReasonCode.None && !TargetEvaluator.IsDegradable(check))

@@ -70,19 +70,17 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
             ? ["record.toggle", "mode.list", "mode.select", "mode.step", "transcript.recent.list", "transcript.select", "transcript.copy", "transcript.insert", "app.open", "logs.open"]
             : ["record.toggle", "mode.list", "mode.select", "mode.step", "transcript.recent.list", "transcript.select", "transcript.transform", "transcript.copy", "transcript.insert", "app.open", "logs.open"];
 
+    /// <summary>
+    /// A take dictated at, or refused for, a password or protected field shows bullets, never the words (<see cref="Transcript.IsProtected"/>).
+    /// The sticky flag is set at the first save, so this holds before any insertion result exists.
+    /// </summary>
     static SurfaceText ToText(Transcript t, bool live = false)
     {
         string field = t.TransformedText is { Length: > 0 } ? "transformed" : "raw";
         string text = t.BestText;
-        bool isProtected = IsProtected(t);
+        bool isProtected = t.IsProtected();
         return new(isProtected ? TextRef.ForProtected(t.Id, field, text) : TextRef.For(t.Id, field, text), text, live, Protected: isProtected);
     }
-
-    /// <summary>
-    /// The take was dictated at, or refused for, a password or protected field: the lens and previews show bullets, never the words.
-    /// The sticky <see cref="Transcript.ProtectedDestination"/> flag is set at the first save, so this holds before any insertion result exists.
-    /// </summary>
-    static bool IsProtected(Transcript t) => t.ProtectedDestination || t.LastInsertion?.Reason == ReasonCode.TargetProtectedField;
 
     public SurfaceText? Active()
     {
@@ -111,7 +109,7 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
     {
         var tr = await store.GetAsync(transcriptId, ct);
         // A take dictated into a protected field is never typed anywhere else either (selection.insert refuses it too; this route must agree).
-        if (tr is not null && IsProtected(tr))
+        if (tr is not null && tr.IsProtected())
             return new(InsertionOutcome.Refused, ReasonCode.TargetProtectedField, InsertionStrategy.None, Message: TargetEvaluator.Explain(ReasonCode.TargetProtectedField));
         var target = await targets.CaptureAsync(ct);
         var check = TargetEvaluator.Evaluate(target, target);
@@ -164,7 +162,7 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                     {
                         ["id"] = t.Id.ToString(), ["slot"] = i + 1, ["captured"] = t.Captured, ["mode"] = (int)t.Mode, ["transform"] = t.Transform.ToString(),
                         ["insertion"] = t.LastInsertion?.Outcome.ToString() ?? "NotAttempted", ["target"] = t.TargetApp,
-                        ["preview"] = PrivacyBlank ? "" : IsProtected(t) ? "•••" : Preview(t.BestText)
+                        ["preview"] = PrivacyBlank ? "" : t.IsProtected() ? "•••" : Preview(t.BestText)
                     }).ToArray())
                 };
             }
@@ -235,11 +233,15 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 {
                     // Stopping runs the whole take (transcribe, rewrite, insert) and only returns when it is finished. The pipe answers one request
                     // at a time, so waiting here would stall pings and hold back the very state events that report progress. Start the stop,
-                    // answer now; the surface follows the session view.
-                    _ = Task.Run(async () => { try { await dictation.ToggleAsync(); } catch (Exception) { /* the session view reports the outcome */ } });
+                    // answer now; the surface follows the session view. The background task only ever stops: if the session ended between the
+                    // check above and the task running, StopAsync finds none and does nothing (a toggle would start a new recording, which the
+                    // surface never asked for). Hold-to-talk ends on release, so a toggle never stops it.
+                    if (dictation.ActiveStyle != RecordingStyle.Hold)
+                        _ = Task.Run(async () => { try { await dictation.StopAsync(); } catch (Exception) { /* the session view reports the outcome */ } });
                     return new JsonObject { ["started"] = false, ["state"] = StateName(dictation.State) };
                 }
-                var r = await dictation.ToggleAsync(ct: ct);
+                // Start only (never toggle): if a session appeared since the check, this answers AlreadyRunning instead of stopping it.
+                var r = await dictation.StartAsync(ct: ct);
                 return new JsonObject { ["started"] = r.Ok, ["state"] = StateName(dictation.State) };
             }
             case "mode.list": return ViewSnapshot("modes");
@@ -254,8 +256,8 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 var ring = dictation.ListModes().Where(m => m.Tier == ModeTier.Core).ToList();
                 int at = Math.Max(0, ring.FindIndex(m => m.IsCurrent));
                 if (!TryWholeNumber(body["delta"], out int delta)) return new JsonObject { ["ok"] = false, ["reason"] = "bad_request" };
-                int next = Math.Clamp(at + delta, 0, ring.Count - 1);
-                if (ring.Count > 0) dictation.SelectMode(ring[next].Mode);
+                // Long arithmetic: a huge delta (int.MaxValue is accepted) must clamp to the last mode, never wrap past it to the first.
+                if (ring.Count > 0) dictation.SelectMode(ring[(int)Math.Clamp((long)at + delta, 0L, ring.Count - 1L)].Mode);
                 Changed?.Invoke();
                 return ViewSnapshot("modes");
             }
@@ -274,7 +276,7 @@ public sealed class SurfaceHostAdapter : ISurfaceHost
                 if (!TryId(body, out var id)) return new JsonObject { ["ok"] = false, ["reason"] = "bad_request" };
                 var mode = ParseMode(body["mode"]);
                 // A take dictated into a protected field is never sent to a rewrite provider again.
-                if (await store.GetAsync(id, ct) is { } source && IsProtected(source)) return new JsonObject { ["ok"] = false, ["reason"] = "protected_target" };
+                if (await store.GetAsync(id, ct) is { } source && source.IsProtected()) return new JsonObject { ["ok"] = false, ["reason"] = "protected_target" };
                 var done = await transcripts.RetransformAsync(id, mode, ct);
                 if (!done.Ok) return new JsonObject { ["ok"] = false, ["reason"] = done.Reason == ReasonCode.TranscriptNotFound ? "not_found" : "unavailable" };
                 await ReloadAsync();

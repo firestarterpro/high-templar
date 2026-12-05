@@ -43,7 +43,7 @@ public static class SurfaceCodes
         ReasonCode.UnsupportedIntent => "unsupported",
         ReasonCode.VersionMismatch => "version_mismatch",
         ReasonCode.TargetProtectedField => "protected_target",
-        ReasonCode.DailyCapReached => "cap_reached",
+        ReasonCode.DailyCapReached or ReasonCode.ProviderLimitReached => "cap_reached",
         ReasonCode.TranscriptNotFound or ReasonCode.EmptyTranscript => "not_found",
         ReasonCode.ProviderNotConfigured or ReasonCode.ProviderUnavailable or ReasonCode.ResearchUnavailable => "unavailable",
         _ => "internal"

@@ -145,6 +145,23 @@ public class SettingsAndRecoveryTests
     }
 
     [Fact]
+    public void Saving_settings_keeps_the_provider_limit_fields_the_page_does_not_edit()
+    {
+        var e = new Editor();
+        e.Stored = e.Stored with { Caps = new UsageCaps { SpeechRequestsPerMinute = 7, SpeechRequestsPerDay = 123, SpeechAudioSecondsPerHour = 456, TextRequestsPerMinute = 9, TextTokensPerMinute = 789 } };
+        var vm = new SettingsViewModel(e);
+        vm.Load();
+        vm.TextTokensPerDay = 60_000;
+        Assert.True(vm.Save());
+        Assert.Equal(60_000, e.Stored.Caps.TextTokensPerDay);
+        Assert.Equal(7, e.Stored.Caps.SpeechRequestsPerMinute);
+        Assert.Equal(123, e.Stored.Caps.SpeechRequestsPerDay);
+        Assert.Equal(456, e.Stored.Caps.SpeechAudioSecondsPerHour);
+        Assert.Equal(9, e.Stored.Caps.TextRequestsPerMinute);
+        Assert.Equal(789, e.Stored.Caps.TextTokensPerMinute);
+    }
+
+    [Fact]
     public void Out_of_range_caps_are_refused_not_clamped()
     {
         var e = new Editor(); var vm = new SettingsViewModel(e);

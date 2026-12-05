@@ -107,7 +107,7 @@ Subscribe with `view.subscribe {view, params}`, unsubscribe with `view.unsubscri
 | `takes` | up to 3: id, slot, captured, mode, transform result, insertion result, target label (empty for a protected take), `protected`, `preview` (at most `previewChars`; exactly `•••` for a protected take) | **yes** |
 | `lens` | section 5.2 | **yes** |
 | `selection` | textRef, anchorChunkId, activeChunkId, startIndex, endIndex, chunkCount | no |
-| `usage` | daily token and audio percentage, warning thresholds (from the adjustable caps). **Per-minute status (RPM/TPM) is not implemented in v1**: only the daily meter exists, and per-minute limits are left to the provider's own rate-limit answers | no |
+| `usage` | daily token and audio percentage, warning thresholds (from the adjustable caps). **Per-minute limits are enforced by the host before each Groq call (owner decision, 2026-12-05)**: speech 20 requests/min, 2,000/day, 7,200 audio s/hour; text 30 requests/min, 8,000 tokens/min, all adjustable defaults. The view still carries only the daily meter; the capacity read-model (`UsageMeter.Capacity`) is read-only and not yet published on the pipe | no |
 
 ### 6.1 View snapshot shapes (implemented)
 

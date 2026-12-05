@@ -76,7 +76,8 @@ public sealed class SettingsViewModel(ISettingsEditor editor, Func<string, bool>
     {
         Errors = Validate();
         if (Errors.Count > 0) { Message = "Not saved: fix the highlighted values."; return false; }
-        var caps = new UsageCaps
+        // Start from the saved caps so the provider-limit fields this page does not edit (per-minute, per-hour, speech per day) survive a save.
+        var caps = editor.Load().Caps with
         {
             TextTokensPerDay = TextTokensPerDay, TextRequestsPerDay = TextRequestsPerDay, AudioSecondsPerDay = AudioSecondsPerDay,
             ClipboardTokenCap = ClipboardTokenCap, WarnFraction = WarnPercent / 100.0

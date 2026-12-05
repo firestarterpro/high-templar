@@ -7,7 +7,7 @@ Goal: a small local script that turns the owner's project registry into the glos
 
 ## Output
 One JSON array written to a local path outside any repo (for example `%LOCALAPPDATA%\HighTemplar\glossary-import.json`). Each element matches `GlossaryEntry` in `src/HighTemplar.Engine/Modes/Glossary.cs`:
-- `kind`: string enum `GlossaryKind` (map registry `kind` to the closest value)
+- `kind`: one of Repo, Path, Tool, Person, Term (map registry `kind` to the closest)
 - `canonical`: registry `name`
 - `aliases`: registry aliases plus spoken variants (lowercase, spaces for hyphens, no punctuation)
 - `path`: `local_path` when present

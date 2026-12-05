@@ -46,4 +46,8 @@ internal sealed class FakeClipboardNative : IClipboardNative
     public int FormatCount() => FormatCountValue;
     public bool FormatAvailable(uint format) => format == 13 ? HasUnicode : AvailableFormats.Contains(format);
     public uint Sequence() => SequenceValue;
+    public uint EnumFormat(uint previous) => previous == 0 && Stored is not null ? 13u : 0u;
+    public nuint Size(nint mem) => (nuint)((Stored ?? "").Length + 1) * 2;
+    public void CopyOut(nint locked, byte[] destination) => System.Text.Encoding.Unicode.GetBytes((Stored ?? "") + "\0").CopyTo(destination, 0);
+    public void CopyIn(nint locked, byte[] source) { lock (gate) Texts[lockedToMem[locked]] = System.Text.Encoding.Unicode.GetString(source).TrimEnd('\0'); }
 }

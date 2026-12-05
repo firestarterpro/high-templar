@@ -20,6 +20,8 @@
       <TextBlock Text="Dictation" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
       <TextBox x:Name="ShortcutBox" Header="Hold-to-talk key (F1 to F24, a letter, Pause, Insert, Home)" MaxLength="12"/>
       <ComboBox x:Name="StyleBox" Header="Recording style" SelectionChanged="OnStyleChanged"/>
+      <ToggleSwitch x:Name="SilenceStopSwitch" Header="End a take after a pause (Tap style and hands-free)" Toggled="OnToggled"/>
+      <NumberBox x:Name="PauseBox" Header="Pause length before a take ends and pastes, in seconds (0.8 to 10)" SpinButtonPlacementMode="Compact" SmallChange="0.2" LargeChange="1" Minimum="0.8" Maximum="10"/>
       <ToggleSwitch x:Name="AutoModeSwitch" Header="Pick the mode automatically" Toggled="OnToggled"/>
       <ToggleSwitch x:Name="OfflineSwitch" Header="Use offline transcription" Toggled="OnToggled"/>
       <ToggleSwitch x:Name="SoundsSwitch" Header="Start and stop sounds" Toggled="OnToggled"/>
